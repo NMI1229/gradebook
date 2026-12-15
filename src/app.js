@@ -1,9 +1,10 @@
 import {
   createAssessment, createCategory, createCourse, createSemester, DEFAULT_GPA_SCALE, GPA_SCALES,
-  getCourseGrade, getCumulativeStats, getScaleLetters, getSemesterStats,
+  getCourseGrade, getCumulativeStats, getScaleLetters, getSemesterStats, MARKS_TOTAL, PERCENT_TOLERANCE,
 } from './grading.js';
 import { icon } from './icons.js';
-import { exampleSemesters } from './demo.js';
+import { exampleSemesters, standardParts } from './demo.js';
+import { convertCourseToMarks, upgradeMarksWorkspace } from './marks-storage.js';
 
 const STORAGE_KEY = 'gradebook-semesters-v1';
 const app = document.querySelector('#app');
@@ -11,6 +12,7 @@ const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
 
 const methods = {
+  marks: 'Marks out of 100',
   points: 'Total points',
   weighted: 'Weighted categories',
   letter: 'Final letter grade',
@@ -37,14 +39,14 @@ function loadWorkspace() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const workspace = JSON.parse(saved);
-      if (Array.isArray(workspace.semesters) && Object.hasOwn(GPA_SCALES, workspace.scale)) return workspace;
+      if (Array.isArray(workspace.semesters) && Object.hasOwn(GPA_SCALES, workspace.scale)) return upgradeMarksWorkspace(workspace);
     }
   } catch {
     storageAvailable = false;
   }
 
   const semester = createSemester('Semester 1');
-  return { semesters: [semester], activeId: semester.id, scale: DEFAULT_GPA_SCALE };
+  return { semesters: [semester], activeId: semester.id, scale: DEFAULT_GPA_SCALE, marksUpgrade: 1 };
 }
 
 function save() {
@@ -84,8 +86,9 @@ function scaleName(scale) {
   return scale === '5.0' ? 'KSU · 5.0 scale' : '4.0 scale';
 }
 
-function progressLabel({ gpa, gradedCount, completeCount }) {
+function progressLabel({ gpa, gradedCount, completeCount, projectedMarksCount }) {
   if (gpa == null) return 'No graded credits yet';
+  if (projectedMarksCount) return 'Includes best-case grades';
   return completeCount < gradedCount ? 'Estimate from grades entered' : `${plural(completeCount, 'final grade')} included`;
 }
 
@@ -149,7 +152,8 @@ function statsMarkup(semester, scale) {
 
 function subjectGrade(grade) {
   if (!grade.graded) return '<span class="grade-pending">Awaiting grades</span>';
-  const percent = grade.percent == null ? '' : `<span class="grade-percent">${formatPercent(grade.percent)}</span>`;
+  const score = grade.allocatedMarks == null ? formatPercent(grade.percent) : `${formatNumber(grade.percent, 2)} / 100`;
+  const percent = grade.percent == null ? '' : `<span class="grade-percent">${score}</span>`;
   return `${percent}<span class="grade-letter${grade.complete ? ' is-complete' : ''}">${escape(grade.letter)}</span>`;
 }
 
@@ -161,21 +165,21 @@ function categoryStatus(category, grade, weighted) {
 function assessmentRow(course, category, assessment) {
   const id = escape(assessment.id);
   const name = escape(assessment.name);
+  const unit = course.method === 'marks' ? 'marks' : 'points';
   return `<div class="assessment-row">
     <span class="assessment-name">${name}</span>
     <div class="score-fields">
-      <label class="sr-only" for="score-${id}">Points earned for ${name}</label>
+      <label class="sr-only" for="score-${id}">${unit === 'marks' ? 'Marks' : 'Points'} earned for ${name}</label>
       <input id="score-${id}" class="score-input" type="number" enterkeyhint="next" min="0" max="${escape(assessment.possible)}" step="any" inputmode="decimal" placeholder="—" value="${escape(assessment.earned)}" data-course-id="${escape(course.id)}" data-category-id="${escape(category.id)}" data-assessment-id="${id}" aria-describedby="possible-${id}" aria-errormessage="error-${id}">
       <span class="score-divider" aria-hidden="true">/</span>
-      <span class="score-possible" id="possible-${id}">${formatNumber(assessment.possible, 2)} <span class="sr-only">points possible</span></span>
+      <span class="score-possible" id="possible-${id}">${formatNumber(assessment.possible, 2)} <span class="sr-only">${unit} possible</span></span>
     </div>
     <span class="assessment-menu">${actionButton('edit-assessment', `Edit ${name}`, 'edit', 'icon-button small-icon')}</span>
-    <span id="error-${id}" class="score-error" hidden>Use 0–${formatNumber(assessment.possible, 2)} points. Your previous score is kept.</span>
+    <span id="error-${id}" class="score-error" hidden>Use 0–${formatNumber(assessment.possible, 2)} ${unit}. Your previous score is kept.</span>
   </div>`;
 }
 
-function quickAdd(kind, fields, open) {
-  const label = kind === 'assessment' ? 'assessment' : 'category';
+function quickAdd(kind, fields, open, label = kind) {
   return `<details class="quick-add ${kind}-add" ${open ? 'open' : ''}>
     <summary class="quick-add-toggle">${icon('plus')} Add ${label}</summary>
     <form class="quick-form ${kind}-form">
@@ -186,12 +190,12 @@ function quickAdd(kind, fields, open) {
   </details>`;
 }
 
-function assessmentForm(open) {
+function assessmentForm(open, marks = false) {
   return quickAdd('assessment', `
-    <label class="field"><span>Assessment</span><input name="name" type="text" maxlength="80" placeholder="e.g. Quiz 1" required></label>
-    <label class="field"><span>Max points</span><input name="possible" type="number" min="0.01" max="1000000" step="any" inputmode="decimal" value="100" required></label>
+    <label class="field"><span>${marks ? 'Part name' : 'Assessment'}</span><input name="name" type="text" maxlength="80" placeholder="${marks ? 'e.g. Mid exam' : 'e.g. Quiz 1'}" required></label>
+    <label class="field"><span>${marks ? 'Max marks' : 'Max points'}</span><input name="possible" type="number" min="0.01" max="${marks ? '100' : '1000000'}" step="any" inputmode="decimal" ${marks ? 'placeholder="e.g. 25"' : 'value="100"'} required></label>
     <label class="field"><span>Score <span class="sr-only">(optional)</span></span><input name="earned" type="number" min="0" step="any" inputmode="decimal" placeholder="—"></label>
-  `, open);
+  `, open, marks ? 'part' : 'assessment');
 }
 
 function categoryForm(open) {
@@ -246,8 +250,50 @@ function manualGrade(course, grade, scale) {
   </div>`;
 }
 
+function allocationStatus(allocated) {
+  if (allocated > MARKS_TOTAL + PERCENT_TOLERANCE) return 'over';
+  return Math.abs(allocated - MARKS_TOTAL) <= PERCENT_TOLERANCE ? 'complete' : 'pending';
+}
+
+function allocationLabel(allocated) {
+  return `${formatNumber(allocated, 2)} / 100 allocated`;
+}
+
+function allocationNote(allocated) {
+  const status = allocationStatus(allocated);
+  if (status === 'over') return `Reduce the part maximums by ${plural(allocated - MARKS_TOTAL, 'mark')} to fit 100.`;
+  if (status === 'pending' && allocated > 0) return `${plural(MARKS_TOTAL - allocated, 'mark')} left to allocate.`;
+  return '';
+}
+
+function marksSummary(grade) {
+  if (!grade.graded) return '';
+  if (grade.complete) return `${formatNumber(grade.earnedMarks, 2)} marks earned · ${grade.points.toFixed(2)} GPA points`;
+  return `${formatNumber(grade.earnedMarks, 2)} earned · ${formatNumber(grade.lostMarks, 2)} lost · ${formatNumber(grade.remainingMarks, 2)} still available`;
+}
+
+function partRow(course, category, part) {
+  return `<div class="marks-row" data-category="${escape(category.id)}">
+    ${assessmentRow(course, category, part)}
+    <progress class="marks-progress" max="${escape(part.possible)}" value="${escape(part.earned || 0)}" aria-hidden="true"></progress>
+  </div>`;
+}
+
+function marksPanel(course, grade) {
+  const rows = course.categories.flatMap((category) => category.assessments.map((part) => partRow(course, category, part)));
+  return `<div class="marks-panel">
+    <div class="marks-header"><h4>Parts and marks</h4><span class="marks-total" data-status="${allocationStatus(grade.allocatedMarks)}">${allocationLabel(grade.allocatedMarks)}</span></div>
+    <p class="marks-note">${allocationNote(grade.allocatedMarks)}</p>
+    <div class="marks-list">${rows.join('')}</div>
+    ${assessmentForm(!rows.length, true)}
+    <button type="button" class="button button-secondary button-small use-standard-parts" data-action="use-standard-parts" ${rows.length ? 'hidden' : ''}>Use standard parts</button>
+    <p class="marks-summary">${marksSummary(grade)}</p>
+  </div>`;
+}
+
 function subjectDetails(course, grade, scale) {
   if (course.method === 'letter') return `<div class="subject-detail">${manualGrade(course, grade, scale)}</div>`;
+  if (course.method === 'marks') return `<div class="subject-detail">${marksPanel(course, grade)}</div>`;
 
   const groups = course.categories.length || course.method === 'weighted'
     ? course.categories
@@ -262,7 +308,7 @@ function subjectDetails(course, grade, scale) {
 function subjectMeta(course, grade) {
   return [
     course.code, plural(Number(course.credits), 'credit'), methods[course.method],
-    grade.graded && !grade.complete ? 'In progress' : '',
+    grade.graded && !grade.complete ? (course.method === 'marks' ? 'Best possible grade' : 'In progress') : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -364,19 +410,22 @@ function option(value, label, current) {
 function methodHelp(method) {
   return {
     weighted: 'Assign weights to categories such as exams and homework.',
+    marks: 'List your parts with maximum marks that add up to 100.',
     points: 'Add up points earned across your assessments.',
     letter: 'Enter a final grade you already received.',
   }[method];
 }
 
 function subjectFields(course) {
-  const method = course?.method ?? 'points';
+  const method = course?.method ?? 'marks';
+  const methodOptions = new Set(['marks', 'letter', method]);
+  if (course?.legacyMethod) methodOptions.add(course.legacyMethod);
   const letterOptions = getScaleLetters(workspace().scale).map(({ letter, points }) => option(letter, `${letter} · ${points.toFixed(2)} GPA points`)).join('');
 
   return `${textField('Subject name', 'name', course?.name, 'e.g. Calculus II')}
     <div class="field-row">${textField('Subject code (optional)', 'code', course?.code, 'e.g. MATH 202', false)}
     ${numberField('Credit hours', 'credits', course?.credits ?? 3, 0, 99)}</div>
-    ${field('Grading method', 'method', `<select id="field-method" name="method" aria-describedby="help-method">${Object.entries(methods).map(([key, label]) => option(key, label, method)).join('')}</select>`, { help: methodHelp(method) })}
+    ${field('Grading method', 'method', `<select id="field-method" name="method" aria-describedby="help-method">${[...methodOptions].map((key) => option(key, methods[key], method)).join('')}</select>`, { help: methodHelp(method) })}
     ${!course ? field('Final letter grade (optional)', 'letter', `<select id="field-letter" name="letter">${option('', 'Select grade', '')}${letterOptions}</select>`, { fieldClass: 'letter-field', hidden: method !== 'letter' }) : ''}`;
 }
 
@@ -415,14 +464,17 @@ function dialogContent(type, context) {
         submit: 'Save category',
         deleteLabel: 'Delete category',
       };
-    case 'edit-assessment':
+    case 'edit-assessment': {
+      const item = course.method === 'marks' ? 'part' : 'assessment';
+      const maxLabel = course.method === 'marks' ? 'Max marks' : 'Points possible';
       return {
-        title: 'Edit assessment',
-        body: `${textField('Assessment name', 'name', assessment.name, 'e.g. Midterm exam')}
-          ${numberField('Points possible', 'possible', assessment.possible, 0.01, 1000000)}`,
-        submit: 'Save assessment',
-        deleteLabel: 'Delete assessment',
+        title: `Edit ${item}`,
+        body: `${textField(`${item === 'part' ? 'Part' : 'Assessment'} name`, 'name', assessment.name, 'e.g. Mid exam')}
+          ${numberField(maxLabel, 'possible', assessment.possible, 0.01, 1000000)}`,
+        submit: `Save ${item}`,
+        deleteLabel: `Delete ${item}`,
       };
+    }
     case 'settings':
       return { title: 'GPA settings', body: scaleFields(), submit: 'Save settings' };
     case 'confirm':
@@ -510,6 +562,9 @@ function handleAppClick(event) {
     case 'settings':
       openDialog(action, {}, trigger);
       return;
+    case 'use-standard-parts':
+      addStandardParts(card, course);
+      return;
     case 'delete-subject':
       openDialog('confirm', { item: course, description: '', deleteLabel: 'Delete subject', previous: { semester, course } }, trigger);
       return;
@@ -580,11 +635,17 @@ function handleDialogSubmit(event) {
     case 'new-subject':
     case 'edit-subject': {
       const subject = course ?? createCourse(name);
+      const method = values.get('method');
+      if (course && method === 'marks' && course.method !== 'marks') {
+        const previousMethod = course.method;
+        Object.assign(subject, convertCourseToMarks(course));
+        if (previousMethod === 'weighted' || previousMethod === 'points') subject.legacyMethod = previousMethod;
+      }
       Object.assign(subject, {
         name,
         code: values.get('code').trim(),
         credits: Number(values.get('credits')),
-        method: values.get('method'),
+        method,
       });
       if (!course && subject.method === 'letter') subject.letter = values.get('letter');
       if (!course) {
@@ -603,6 +664,13 @@ function handleDialogSubmit(event) {
       if (assessment.earned !== '' && Number(assessment.earned) > possible) {
         formError('Points possible must cover the score already entered. Change the score first.', 'possible');
         return;
+      }
+      if (course.method === 'marks' && possible > Number(assessment.possible)) {
+        const { allocatedMarks } = getCourseGrade(course, workspace().scale);
+        if (allocationStatus(allocatedMarks - Number(assessment.possible) + possible) === 'over') {
+          formError('Maximum marks across all parts must fit within 100.', 'possible');
+          return;
+        }
       }
       Object.assign(assessment, { name, possible });
       break;
@@ -643,6 +711,12 @@ function refreshGrade(card, course, categoryElement) {
   card.querySelector('.subject-meta').textContent = subjectMeta(course, grade);
   if (course.method === 'letter') {
     card.querySelector('.manual-grade-status').textContent = letterStatus(course, grade);
+  } else if (course.method === 'marks') {
+    const total = card.querySelector('.marks-total');
+    total.textContent = allocationLabel(grade.allocatedMarks);
+    total.dataset.status = allocationStatus(grade.allocatedMarks);
+    card.querySelector('.marks-note').textContent = allocationNote(grade.allocatedMarks);
+    card.querySelector('.marks-summary').textContent = marksSummary(grade);
   } else {
     card.querySelector('.grade-summary').textContent = scoreSummary(course, grade);
   }
@@ -660,6 +734,40 @@ function quickFormError(form, message, fieldName) {
   error.textContent = message;
   error.hidden = false;
   form.elements.namedItem(fieldName).focus();
+}
+
+function appendMarksParts(card, course, parts) {
+  if (!course.categories.length) course.categories.push(createCategory('Parts', MARKS_TOTAL));
+  const [group] = course.categories;
+  group.assessments.push(...parts);
+  card.querySelector('.marks-list').insertAdjacentHTML('beforeend', parts.map((part) => partRow(course, group, part)).join(''));
+  card.querySelector('.use-standard-parts').hidden = true;
+}
+
+function addStandardParts(card, course) {
+  if (course.categories.some((group) => group.assessments.length)) return;
+  const parts = standardParts();
+  appendMarksParts(card, course, parts);
+  card.querySelector('.quick-add').open = false;
+  save();
+  refreshGrade(card, course);
+  document.getElementById(`score-${parts[0].id}`).focus();
+}
+
+function addMarksPart(form, card, course, name, possible, earned) {
+  const { allocatedMarks } = getCourseGrade(course, workspace().scale);
+  if (allocationStatus(allocatedMarks + possible) === 'over') {
+    quickFormError(form, 'Maximum marks across all parts must fit within 100.', 'possible');
+    return;
+  }
+  const part = createAssessment(name, possible);
+  part.earned = earned;
+  appendMarksParts(card, course, [part]);
+  form.reset();
+  form.querySelector('.field-error').hidden = true;
+  save();
+  refreshGrade(card, course);
+  form.elements.namedItem('name').focus();
 }
 
 function handleQuickSubmit(event) {
@@ -688,6 +796,11 @@ function handleQuickSubmit(event) {
     const earned = values.get('earned') === '' ? '' : Number(values.get('earned'));
     if (earned !== '' && earned > possible) {
       quickFormError(form, `Enter a score from 0 to ${formatNumber(possible, 2)}.`, 'earned');
+      return;
+    }
+
+    if (course.method === 'marks') {
+      addMarksPart(form, card, course, name, possible, earned);
       return;
     }
 
@@ -730,6 +843,8 @@ function updateScore(input) {
   if (earned === assessment.earned) return;
 
   assessment.earned = earned;
+  const progress = input.closest('.marks-row')?.querySelector('progress');
+  if (progress) progress.value = Number(earned);
   save();
   refreshGrade(input.closest('.subject-card'), course, input.closest('.category-card'));
 }

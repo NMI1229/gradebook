@@ -1,4 +1,5 @@
 export const DEFAULT_GPA_SCALE = '5.0';
+export const MARKS_TOTAL = 100;
 
 export const GPA_SCALES = {
   '4.0': {
@@ -36,7 +37,7 @@ export const GPA_SCALES = {
   },
 };
 
-const PERCENT_TOLERANCE = 1e-9;
+export const PERCENT_TOLERANCE = 1e-9;
 
 export function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -127,7 +128,55 @@ function normalizeLetter(letter) {
   return typeof letter === 'string' ? letter.trim().toUpperCase().replace('-', '−') : '';
 }
 
+function summarizeMarks(course, scale) {
+  const assessments = (course.categories ?? []).flatMap(category => category.assessments ?? []);
+  let allocatedMarks = 0;
+  let earnedMarks = 0;
+  let scoredMarks = 0;
+  let gradedCount = 0;
+
+  for (const assessment of assessments) {
+    const possible = positiveNumber(assessment.possible);
+    const earned = readNumber(assessment.earned);
+    allocatedMarks += possible;
+    if (!possible || earned === null || earned < 0 || earned > possible + PERCENT_TOLERANCE) continue;
+
+    earnedMarks += Math.min(earned, possible);
+    scoredMarks += possible;
+    gradedCount += 1;
+  }
+
+  const graded = gradedCount > 0 && allocatedMarks <= MARKS_TOTAL + PERCENT_TOLERANCE;
+  const complete = graded && gradedCount === assessments.length && Math.abs(allocatedMarks - MARKS_TOTAL) <= PERCENT_TOLERANCE;
+  const lostMarks = Math.max(0, scoredMarks - earnedMarks);
+  const remainingMarks = Math.max(0, MARKS_TOTAL - scoredMarks);
+  const ceiling = Math.max(0, MARKS_TOTAL - lostMarks);
+  const percent = graded ? (complete ? earnedMarks : ceiling) : null;
+  const band = percent === null ? null : gradeBand(percent, scale);
+
+  return {
+    percent,
+    letter: band?.letter ?? null,
+    points: band?.points ?? null,
+    graded,
+    complete,
+    weightTotal: 0,
+    gradedWeight: null,
+    gradedCount,
+    assessmentCount: assessments.length,
+    categories: [],
+    allocatedMarks,
+    earnedMarks,
+    scoredMarks,
+    lostMarks,
+    remainingMarks,
+    ceiling,
+  };
+}
+
 export function getCourseGrade(course, scale) {
+  if (course.method === 'marks') return summarizeMarks(course, scale);
+
   if (course.method === 'letter') {
     const letter = normalizeLetter(course.letter);
     const band = getScaleLetters(scale).find(option => normalizeLetter(option.letter) === letter);
@@ -195,6 +244,7 @@ function summarizeCourses(courses, scale) {
   let gradedCredits = 0;
   let gradedCount = 0;
   let completeCount = 0;
+  let projectedMarksCount = 0;
   let qualityPoints = 0;
 
   for (const course of courses) {
@@ -207,6 +257,7 @@ function summarizeCourses(courses, scale) {
 
     gradedCount += 1;
     if (grade.complete) completeCount += 1;
+    else if (course.method === 'marks') projectedMarksCount += 1;
     gradedCredits += credits;
     qualityPoints += grade.points * credits;
   }
@@ -219,6 +270,7 @@ function summarizeCourses(courses, scale) {
     courseCount: courses.length,
     gradedCount,
     completeCount,
+    projectedMarksCount,
   };
 }
 

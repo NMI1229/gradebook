@@ -12,24 +12,32 @@ function finalSubject(name, code, credits, letter) {
   return { ...createCourse(name, credits), code, method: 'letter', letter };
 }
 
+export function standardParts() {
+  return [
+    ['Final exam', 50],
+    ['Mid exam', 25],
+    ['Homework 1', 5],
+    ['Homework 2', 5],
+    ['Tutorials', 10],
+    ['Attendance', 5],
+  ].map(([name, possible]) => createAssessment(name, possible));
+}
+
 export function exampleSemesters() {
   const fall = createSemester('Fall 2026');
+  const calculusScores = ['', 23.5, 5, 4, 10, 5];
   fall.courses = [
     {
       ...createCourse('Calculus II', 4),
       code: 'MATH 202',
-      method: 'weighted',
-      categories: [
-        category('Homework', 25, [assessment('Problem set 1', 48, 50), assessment('Problem set 2', 46, 50)]),
-        category('Midterm', 35, [assessment('Midterm exam', 93, 100)]),
-        category('Final', 40, [assessment('Final exam', '', 100)]),
-      ],
+      method: 'marks',
+      categories: [category('Parts', 100, standardParts().map((part, index) => ({ ...part, earned: calculusScores[index] })))],
     },
     {
       ...createCourse('Data Structures', 4),
       code: 'CS 210',
-      method: 'points',
-      categories: [category('Assessments', 100, [
+      method: 'marks',
+      categories: [category('Parts', 100, [
         assessment('Labs', 29, 30),
         assessment('Project', 37, 40),
         assessment('Final exam', '', 30),
@@ -40,8 +48,8 @@ export function exampleSemesters() {
     {
       ...createCourse('Physics I', 3),
       code: 'PHYS 101',
-      method: 'points',
-      categories: [category('Assessments', 100, [assessment('Quiz 1', '', 20)])],
+      method: 'marks',
+      categories: [category('Parts', 100, [assessment('Quiz 1', '', 20)])],
     },
   ];
 

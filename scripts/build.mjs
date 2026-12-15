@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
-const modules = ['grading', 'icons', 'demo', 'app'];
+const modules = ['grading', 'icons', 'demo', 'marks-storage', 'app'];
 
 const [html, css, ...sources] = await Promise.all([
   read('index.html'),

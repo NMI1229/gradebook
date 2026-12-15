@@ -620,6 +620,63 @@ svg { display: block; flex: 0 0 auto; width: 18px; height: 18px; }
 .assessment-row .icon-button { width: var(--control-height); min-height: var(--control-height); }
 .grade-summary { padding: 8px 11px; border-radius: var(--radius-small); background: var(--surface); color: var(--secondary); font-size: 12px; }
 
+.marks-panel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.marks-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.marks-header h4 { margin: 0; color: var(--text); font-size: 14px; font-weight: 680; }
+.marks-total {
+  padding: 3px 8px;
+  border: 1px solid var(--outline-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 610;
+  font-variant-numeric: tabular-nums;
+}
+
+.marks-total[data-status='complete'] { border-color: #3c5b55; background: var(--success-soft); color: var(--success); }
+.marks-total[data-status='over'] { border-color: #6a454f; background: var(--danger-soft); color: var(--danger); }
+.marks-list:empty { display: none; }
+.marks-row { padding: 3px 0 8px; }
+.marks-row + .marks-row { border-top: 1px solid var(--outline); }
+.marks-row .assessment-row { padding: 4px 0 5px; border: 0; }
+.marks-row .assessment-name { font-size: 14px; font-weight: 620; }
+.marks-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 99px;
+  background: var(--outline);
+  color: var(--accent);
+  appearance: none;
+}
+
+.marks-progress::-webkit-progress-bar { background: var(--outline); }
+.marks-progress::-webkit-progress-value { border-radius: 99px; background: var(--accent); }
+.marks-progress::-moz-progress-bar { border-radius: 99px; background: var(--accent); }
+.marks-note, .marks-summary { color: var(--secondary); font-size: 12px; }
+.marks-note:empty, .marks-summary:empty { display: none; }
+.use-standard-parts { justify-self: start; }
+.use-standard-parts[hidden] { display: none; }
+
 .manual-grade {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(125px, 210px);
@@ -869,7 +926,7 @@ input:is([type='checkbox'], [type='radio'], [type='range']) { accent-color: var(
   .subject-grade { min-height: 21px; justify-content: start; gap: 5px; }
   .grade-letter { min-width: 26px; padding-inline: 5px; }
   .subject-detail { padding: 9px 10px; }
-  .category-card { padding-inline: 9px; }
+  .category-card, .marks-panel { padding-inline: 9px; }
   .score-fields :is(input, output) { width: clamp(62px, 18vw, 75px); }
   .modal-header, .modal-body, .modal-actions { padding-inline: 14px; }
 }
