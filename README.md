@@ -1,22 +1,34 @@
-# Gradebook
+<div dir="rtl">
 
-Gradebook tracks subjects, grades, credit hours, semester GPAs, and cumulative GPA. It runs in a browser and saves changes locally.
+# حاسبة الدرجات والمعدل
 
-[Open Gradebook](https://nmi1229.github.io/gradebook/)
+حاسبة في صفحة واحدة لمتابعة درجات موادك ومعدلك الفصلي والتراكمي عبر جميع الفصول الدراسية.
 
-## Run locally
+**رابط الحاسبة:** https://nmi1229.github.io/gradebook/
 
-Open a terminal in this directory, run `python3 -m http.server 8000`, and open `http://localhost:8000`.
+- أضف فصلًا دراسيًا بزر **New semester**، ثم أضف موادك بزر **Add subject** وحدد عدد الساعات المعتمدة لكل مادة.
+- اختر طريقة حساب الدرجة لكل مادة:
 
-To build a single HTML file that opens directly in a browser, run `node scripts/build.mjs` and open `Gradebook.html`. A single browser location keeps its own saved semesters.
+| طريقة الحساب | طريقة الاستخدام |
+|---|---|
+| **Weighted categories** | قسّم الدرجة إلى فئات مثل الاختبارات والواجبات، وحدد وزن كل فئة وأضف تقييماتها. تصبح الدرجة نهائية بعد إدخال جميع درجات الفئات ذات الوزن، بشرط أن يكون مجموع الأوزان 100%. |
+| **Total points** | أدخل الدرجة الكاملة لكل تقييم، ثم اكتب درجتك عند صدورها. تُحسب النسبة بقسمة مجموع درجاتك على مجموع الدرجات الكاملة للتقييمات التي أدخلت درجاتها. |
+| **Final letter grade** | أدخل التقدير النهائي مباشرةً، مثل A أو B، لتسجيل مادة انتهيت منها في فصل سابق. |
 
-## How it calculates
+- اترك خانة أي تقييم فارغة إلى أن تصدر درجته. إذا حصلت على صفر، اكتب 0. يظهر المعدل بصفته تقديريًا ما دامت بعض الدرجات الداخلة في حسابه قيد التحديث.
+- يُحسب المعدل الفصلي والتراكمي بحسب الساعات المعتمدة لكل مادة. النظام الافتراضي هو نظام جامعة الملك سعود من 5، ويُحتسب فيه الرسوب (F) والحرمان (DN) بنقطة واحدة لكل ساعة. يمكنك اختيار نظام من 4 من **GPA settings**.
+- تُحفظ فصولك وموادك ودرجاتك في متصفحك. اضغط **Try example** لتجربة الحاسبة ببيانات جاهزة.
 
-- **Weighted categories** average earned and possible points within each category. The course grade uses the category weights and becomes final once positive-weight categories have scores for all their assessments and the weights total 100%.
-- **Total points** divides earned points by possible points for scored assessments. An empty score stays pending. Enter 0 to record a zero.
-- **Final letter grade** records a result for a completed subject. Use it to enter older semesters.
-- **GPA** divides the sum of each graded course’s GPA points times its credits by the total graded credits. Running results are labeled estimates until the included grades are final. The default scale is KSU 5.0, with a 4.0 scale available in settings.
+تجمع الأداة بين [حاسبة الدرجات](https://github.com/NMI1229/grade-calculator) و[حاسبة المعدل لجامعة الملك سعود](https://github.com/NMI1229/ksu-gpa-calculator).
 
-The grading rules build on the [subject grade calculator](https://github.com/NMI1229/grade-calculator) and [KSU GPA calculator](https://github.com/NMI1229/ksu-gpa-calculator).
+## التشغيل محليًا
 
-Run calculation tests with `node --test tests/grading.test.js`.
+شغّل الخادم من مجلد المشروع ثم افتح [الصفحة المحلية](http://localhost:8000/).
+
+```bash
+python3 -m http.server 8000
+```
+
+لإنشاء ملف `Gradebook.html` وفتحه مباشرةً في المتصفح، شغّل `node scripts/build.mjs`. لتشغيل اختبارات الحساب، شغّل `node --test tests/grading.test.js`.
+
+</div>
