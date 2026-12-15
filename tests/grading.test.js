@@ -162,20 +162,20 @@ test('an in-progress zero-credit subject does not make a finalized GPA provision
 
 test('final marks add directly to a grade out of 100, including fractional scores', () => {
   const result = getCourseGrade(course([category(100,
-    assessment(45, 50),
-    assessment(9.75, 25),
-    assessment(5, 5),
-    assessment(5, 5),
-    assessment(10, 10),
-    assessment(5, 5),
+    assessment(42.25, 50),
+    assessment(16, 25),
+    assessment(4, 5),
+    assessment(4, 5),
+    assessment(8, 10),
+    assessment(4, 5),
   )], { method: 'marks' }));
 
   assert.equal(result.allocatedMarks, 100);
   assert.equal(result.scoredMarks, 100);
-  assert.equal(result.earnedMarks, 79.75);
-  assert.equal(result.lostMarks, 20.25);
+  assert.equal(result.earnedMarks, 78.25);
+  assert.equal(result.lostMarks, 21.75);
   assert.equal(result.remainingMarks, 0);
-  assert.equal(result.percent, 79.75);
+  assert.equal(result.percent, 78.25);
   assert.equal(result.letter, 'C+');
   assert.equal(result.points, 3.5);
   assert.equal(result.complete, true);
