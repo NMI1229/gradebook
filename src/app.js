@@ -99,44 +99,35 @@ function actionButton(action, label, glyph, className = 'icon-button') {
 function semesterLink(semester, activeId) {
   const active = semester.id === activeId;
   return `<button type="button" class="semester-link${active ? ' is-active' : ''}" data-action="select-semester" data-id="${escape(semester.id)}" ${active ? 'aria-current="true"' : ''}>
-    <span class="semester-dot">${icon('semester')}</span>
-    <span class="semester-meta"><strong>${escape(semester.name)}</strong><small>${plural(semester.courses.length, 'subject')}</small></span>
-    ${icon('chevron', 'semester-arrow')}
+    <strong>${escape(semester.name)}</strong><small>${plural(semester.courses.length, 'subject')}</small>
   </button>`;
-}
-
-function toolbarActions(semester, scale) {
-  return `<button type="button" class="scale-button" data-action="settings">${icon('target')} <span>${scaleName(scale)}</span></button>
-    ${semester ? actionButton('edit-semester', 'Edit semester', 'edit') : ''}`;
 }
 
 function sidebar(semesters, semester, scale) {
   const activeId = semester?.id;
   return `<aside class="sidebar" aria-label="Gradebook">
-    <div class="brand"><span class="brand-mark">${icon('logo')}</span><span class="brand-name">Gradebook</span></div>
-    <div class="mobile-toolbar">${toolbarActions(semester, scale)}</div>
+    <div class="brand">${icon('logo')} Gradebook</div>
     <div class="sidebar-section">
       ${semesters.length ? `<div class="semester-picker">
         <label for="semester-select" class="sr-only">Semester</label>
         <select class="semester-select" id="semester-select">${semesters.map(({ id, name }) => option(id, name, activeId)).join('')}</select>
       </div>` : ''}
-      <p class="sidebar-label" id="semester-label">Semesters</p>
-      <nav class="semester-nav" aria-labelledby="semester-label">${semesters.map((semester) => semesterLink(semester, activeId)).join('')}</nav>
+      <nav class="semester-nav" aria-label="Semesters">${semesters.map((semester) => semesterLink(semester, activeId)).join('')}</nav>
       <button type="button" class="new-semester" data-action="new-semester">${icon('plus')} New semester</button>
     </div>
     <div class="sidebar-footer${!storageAvailable && !demoWorkspace ? ' storage-unavailable' : ''}">
-      <button type="button" class="settings-button" data-action="settings">${icon('settings')} GPA settings</button>
-      <p class="storage-status" role="status"><span class="storage-dot"></span><span id="storage-label">${storageLabel()}</span></p>
+      <button type="button" class="settings-button" data-action="settings">${icon('settings')} <span>GPA settings <small>${scaleName(scale)}</small></span></button>
+      <p class="storage-status" role="status"><span id="storage-label">${storageLabel()}</span></p>
     </div>
   </aside>`;
 }
 
-function statCard(label, glyph, value, unit, note, tone) {
-  return `<article class="stat-card" data-tone="${tone}">
-    <div class="stat-top"><h2 class="stat-label">${label}</h2><span class="stat-icon">${icon(glyph)}</span></div>
+function stat(label, value, unit, note) {
+  return `<div class="stat">
+    <h2 class="stat-label">${label}</h2>
     <p class="stat-value">${value}${unit ? ` <span class="stat-unit">${unit}</span>` : ''}</p>
     <p class="stat-note">${note}</p>
-  </article>`;
+  </div>`;
 }
 
 function statsMarkup(semester, scale) {
@@ -144,17 +135,33 @@ function statsMarkup(semester, scale) {
   const cumulative = getCumulativeStats(workspace().semesters, scale);
   const unit = `/ ${GPA_SCALES[scale].max.toFixed(1)}`;
   return [
-    statCard('Semester GPA', 'chart', formatGpa(term.gpa), unit, progressLabel(term), 'blue'),
-    statCard('Cumulative GPA', 'target', formatGpa(cumulative.gpa), unit, progressLabel(cumulative), 'violet'),
-    statCard('Semester credits', 'layers', formatNumber(term.totalCredits), '', `${plural(term.gradedCredits, 'credit')} counted in GPA`, 'green'),
+    stat('Semester GPA', formatGpa(term.gpa), unit, progressLabel(term)),
+    stat('Cumulative GPA', formatGpa(cumulative.gpa), unit, progressLabel(cumulative)),
+    stat('Semester credits', formatNumber(term.totalCredits), '', `${plural(term.gradedCredits, 'credit')} counted in GPA`),
   ].join('');
 }
 
-function subjectGrade(grade) {
-  if (!grade.graded) return '<span class="grade-pending">Awaiting grades</span>';
-  const score = grade.allocatedMarks == null ? formatPercent(grade.percent) : `${formatNumber(grade.percent, 2)} / 100`;
-  const percent = grade.percent == null ? '' : `<span class="grade-percent">${score}</span>`;
-  return `${percent}<span class="grade-letter${grade.complete ? ' is-complete' : ''}">${escape(grade.letter)}</span>`;
+function marksBreakdown({ earnedMarks, lostMarks, remainingMarks }) {
+  const shares = [['earned', earnedMarks, 'earned'], ['lost', lostMarks, 'lost'], ['open', remainingMarks, 'left']]
+    .filter(([, marks]) => marks > 0);
+  return `<div class="marks-bar" aria-hidden="true">${shares.map(([kind, marks]) => `<span data-kind="${kind}" style="flex-grow:${marks}"></span>`).join('')}</div>
+    <ul class="marks-legend">${shares.map(([kind, marks, label]) => `<li data-kind="${kind}"><strong>${formatNumber(marks, 2)}</strong> ${label}</li>`).join('')}</ul>`;
+}
+
+function gradeStatus(course, grade) {
+  if (!grade.graded) return 'Awaiting grades';
+  if (course.method !== 'marks') return grade.complete ? 'Final' : 'In progress';
+  return grade.complete ? `Final · ${grade.points.toFixed(2)} GPA points` : 'Best possible grade';
+}
+
+function subjectGrade(course, grade) {
+  const state = !grade.graded ? 'pending' : ['F', 'DN'].includes(grade.letter) ? 'failing' : grade.complete ? 'final' : 'open';
+  const score = course.method === 'marks' ? `${formatNumber(grade.percent, 2)} / 100` : formatPercent(grade.percent);
+  return `<span class="grade-letter" data-state="${state}">${grade.graded ? escape(grade.letter) : '<span aria-hidden="true">—</span>'}</span>
+    ${course.method === 'letter' ? '' : `<div class="grade-detail">
+      <p class="grade-line">${grade.graded ? `<strong class="grade-percent">${score}</strong> ` : ''}<span class="grade-status">${gradeStatus(course, grade)}</span></p>
+      ${course.method === 'marks' && grade.graded ? marksBreakdown(grade) : ''}
+    </div>`}`;
 }
 
 function categoryStatus(category, grade, weighted) {
@@ -266,12 +273,6 @@ function allocationNote(allocated) {
   return '';
 }
 
-function marksSummary(grade) {
-  if (!grade.graded) return '';
-  if (grade.complete) return `${formatNumber(grade.earnedMarks, 2)} marks earned · ${grade.points.toFixed(2)} GPA points`;
-  return `${formatNumber(grade.earnedMarks, 2)} earned · ${formatNumber(grade.lostMarks, 2)} lost · ${formatNumber(grade.remainingMarks, 2)} still available`;
-}
-
 function partRow(course, category, part) {
   return `<div class="marks-row" data-category="${escape(category.id)}">
     ${assessmentRow(course, category, part)}
@@ -287,7 +288,6 @@ function marksPanel(course, grade) {
     <div class="marks-list">${rows.join('')}</div>
     ${assessmentForm(!rows.length, true)}
     <button type="button" class="button button-secondary button-small use-standard-parts" data-action="use-standard-parts" ${rows.length ? 'hidden' : ''}>Use standard parts</button>
-    <p class="marks-summary">${marksSummary(grade)}</p>
   </div>`;
 }
 
@@ -305,30 +305,20 @@ function subjectDetails(course, grade, scale) {
   </div>`;
 }
 
-function subjectMeta(course, grade) {
-  return [
-    course.code, plural(Number(course.credits), 'credit'), methods[course.method],
-    grade.graded && !grade.complete ? (course.method === 'marks' ? 'Best possible grade' : 'In progress') : '',
-  ].filter(Boolean).join(' · ');
-}
-
-function subjectCard(course, index, scale) {
+function subjectCard(course, scale) {
   const grade = getCourseGrade(course, scale);
   const id = escape(course.id);
   return `<article class="subject-card" data-course="${id}">
     <header class="subject-row">
-      <span class="subject-mark" data-tone="${index % 6}">${icon('book')}</span>
-      <div class="subject-main"><h3 class="subject-name" id="subject-${id}" tabindex="-1">${escape(course.name)}</h3><span class="subject-meta">${escape(subjectMeta(course, grade))}</span></div>
-      <span class="subject-grade">${subjectGrade(grade)}</span>
-      <div class="subject-actions">
-        <details class="subject-menu">
-          <summary class="icon-button" aria-label="Options for ${escape(course.name)}" title="Subject options">${icon('more')}</summary>
-          <div class="subject-menu-panel">
-            <button type="button" class="subject-menu-item" data-action="edit-subject">${icon('edit')} Subject settings</button>
-            <button type="button" class="subject-menu-item" data-action="delete-subject">${icon('trash')} Delete subject</button>
-          </div>
-        </details>
-      </div>
+      <div class="subject-main"><h3 class="subject-name" id="subject-${id}" tabindex="-1">${escape(course.name)}</h3><p class="subject-meta">${course.code ? `<bdi>${escape(course.code)}</bdi> · ` : ''}${plural(Number(course.credits), 'credit')}</p></div>
+      <div class="subject-grade">${subjectGrade(course, grade)}</div>
+      <details class="subject-menu">
+        <summary class="icon-button" aria-label="Options for ${escape(course.name)}" title="Subject options">${icon('more')}</summary>
+        <div class="subject-menu-panel">
+          <button type="button" class="subject-menu-item" data-action="edit-subject">${icon('edit')} Subject settings</button>
+          <button type="button" class="subject-menu-item" data-action="delete-subject">${icon('trash')} Delete subject</button>
+        </div>
+      </details>
     </header>
     ${subjectDetails(course, grade, scale)}
   </article>`;
@@ -336,7 +326,6 @@ function subjectCard(course, index, scale) {
 
 function emptySubjects() {
   return `<div class="empty-state">
-    <div class="empty-icon">${icon('book')}</div>
     <h3>No subjects yet</h3>
     <p>Add your first subject, set its grading breakdown, and enter scores as you receive them.</p>
     <div class="empty-actions">
@@ -348,17 +337,16 @@ function emptySubjects() {
 
 function dashboard(semester, scale) {
   return `<section class="hero" aria-labelledby="semester-name">
-    <div class="hero-copy"><p class="eyebrow">${icon('semester')} Semester overview</p><h1 id="semester-name" tabindex="-1">${escape(semester.name)}</h1>
-    <p class="hero-description">GPA is weighted by subject credit hours.</p></div>
+    <div class="hero-title"><h1 id="semester-name" tabindex="-1">${escape(semester.name)}</h1>${actionButton('edit-semester', 'Edit semester', 'edit')}</div>
     ${semester.courses.length ? `<button type="button" class="button button-primary" data-action="new-subject">${icon('plus')} Add subject</button>` : ''}
   </section>
-  <section class="stats-grid" id="stats" aria-label="GPA and credits">${statsMarkup(semester, scale)}</section>
+  <section class="stats" id="stats" aria-label="GPA and credits">${statsMarkup(semester, scale)}</section>
   <section class="subjects-section" aria-labelledby="subjects-heading">
     <div class="section-header">
-      <div class="section-heading"><span class="section-icon">${icon('book')}</span><h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2></div>
+      <h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2>
       ${semester.courses.length > 1 ? `<div class="subject-jump"><label for="subject-jump" class="sr-only">Jump to subject</label><select class="subject-jump-select" id="subject-jump"><option value="">Jump to subject</option>${semester.courses.map(({ id, name }) => option(id, name)).join('')}</select></div>` : ''}
     </div>
-    <div class="subject-list">${semester.courses.length ? semester.courses.map((course, index) => subjectCard(course, index, scale)).join('') : emptySubjects()}</div>
+    <div class="subject-list">${semester.courses.length ? semester.courses.map((course) => subjectCard(course, scale)).join('') : emptySubjects()}</div>
   </section>`;
 }
 
@@ -368,11 +356,8 @@ function render() {
   app.innerHTML = `<div class="app-shell">
     ${sidebar(semesters, semester, scale)}
     <main class="main"><div class="main-inner">
-      <header class="topbar"><div class="breadcrumb">${icon('grid')} <span>Workspace</span>${icon('chevron', 'breadcrumb-divider')}<strong>Semesters</strong></div>
-        <div class="topbar-actions">${toolbarActions(semester, scale)}</div>
-      </header>
       ${demoWorkspace ? `<div class="page-notice"><span class="notice-copy"><strong>Example workspace.</strong> Explore with sample grades.</span><button type="button" class="button button-secondary button-small" data-action="exit-demo">Back to my tracker</button></div>` : ''}
-      ${semester ? dashboard(semester, scale) : `<section class="hero"><div class="hero-copy"><h1 id="semester-name" tabindex="-1">Your semesters</h1><p class="hero-description">Add a semester to start tracking your grades.</p></div><button type="button" class="button button-primary" data-action="new-semester">${icon('plus')} New semester</button></section>`}
+      ${semester ? dashboard(semester, scale) : `<section class="hero"><div><h1 id="semester-name" tabindex="-1">Your semesters</h1><p class="hero-description">Add a semester to start tracking your grades.</p></div><button type="button" class="button button-primary" data-action="new-semester">${icon('plus')} New semester</button></section>`}
     </div></main>
   </div>`;
 }
@@ -707,8 +692,7 @@ function handleDialogClick(event) {
 function refreshGrade(card, course, categoryElement) {
   const scale = workspace().scale;
   const grade = getCourseGrade(course, scale);
-  card.querySelector('.subject-grade').innerHTML = subjectGrade(grade);
-  card.querySelector('.subject-meta').textContent = subjectMeta(course, grade);
+  card.querySelector('.subject-grade').innerHTML = subjectGrade(course, grade);
   if (course.method === 'letter') {
     card.querySelector('.manual-grade-status').textContent = letterStatus(course, grade);
   } else if (course.method === 'marks') {
@@ -716,7 +700,6 @@ function refreshGrade(card, course, categoryElement) {
     total.textContent = allocationLabel(grade.allocatedMarks);
     total.dataset.status = allocationStatus(grade.allocatedMarks);
     card.querySelector('.marks-note').textContent = allocationNote(grade.allocatedMarks);
-    card.querySelector('.marks-summary').textContent = marksSummary(grade);
   } else {
     card.querySelector('.grade-summary').textContent = scoreSummary(course, grade);
   }
