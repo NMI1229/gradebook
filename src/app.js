@@ -11,8 +11,8 @@ const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
 
 const methods = {
-  weighted: 'Weighted categories',
   points: 'Total points',
+  weighted: 'Weighted categories',
   letter: 'Final letter grade',
 };
 
@@ -27,7 +27,7 @@ const plural = (count, noun) => `${formatNumber(count)} ${noun}${count === 1 ? '
 let storageAvailable = true;
 let ownWorkspace = loadWorkspace();
 let demoWorkspace = null;
-let expandedId = null;
+const scoreEditStart = new WeakMap();
 let dialogState = null;
 let returnFocus = null;
 let toastTimer;
@@ -60,7 +60,10 @@ function save() {
 
 function refreshStorageStatus() {
   const status = document.querySelector('#storage-label');
-  if (status) status.textContent = storageLabel();
+  if (status) {
+    status.textContent = storageLabel();
+    status.closest('.sidebar-footer').classList.toggle('storage-unavailable', !storageAvailable);
+  }
 }
 
 function workspace() {
@@ -99,17 +102,28 @@ function semesterLink(semester, activeId) {
   </button>`;
 }
 
-function sidebar(semesters, activeId) {
+function toolbarActions(semester, scale) {
+  return `<button type="button" class="scale-button" data-action="settings">${icon('target')} <span>${scaleName(scale)}</span></button>
+    ${semester ? actionButton('edit-semester', 'Edit semester', 'edit') : ''}`;
+}
+
+function sidebar(semesters, semester, scale) {
+  const activeId = semester?.id;
   return `<aside class="sidebar" aria-label="Gradebook">
     <div class="brand"><span class="brand-mark">${icon('logo')}</span><span class="brand-name">Gradebook</span></div>
+    <div class="mobile-toolbar">${toolbarActions(semester, scale)}</div>
     <div class="sidebar-section">
+      ${semesters.length ? `<div class="semester-picker">
+        <label for="semester-select" class="sr-only">Semester</label>
+        <select class="semester-select" id="semester-select">${semesters.map(({ id, name }) => option(id, name, activeId)).join('')}</select>
+      </div>` : ''}
       <p class="sidebar-label" id="semester-label">Semesters</p>
       <nav class="semester-nav" aria-labelledby="semester-label">${semesters.map((semester) => semesterLink(semester, activeId)).join('')}</nav>
       <button type="button" class="new-semester" data-action="new-semester">${icon('plus')} New semester</button>
     </div>
-    <div class="sidebar-footer">
+    <div class="sidebar-footer${!storageAvailable && !demoWorkspace ? ' storage-unavailable' : ''}">
       <button type="button" class="settings-button" data-action="settings">${icon('settings')} GPA settings</button>
-      <p class="storage-status"><span class="storage-dot"></span><span id="storage-label">${storageLabel()}</span></p>
+      <p class="storage-status" role="status"><span class="storage-dot"></span><span id="storage-label">${storageLabel()}</span></p>
     </div>
   </aside>`;
 }
@@ -151,26 +165,51 @@ function assessmentRow(course, category, assessment) {
     <span class="assessment-name">${name}</span>
     <div class="score-fields">
       <label class="sr-only" for="score-${id}">Points earned for ${name}</label>
-      <input id="score-${id}" class="score-input" type="number" min="0" max="${escape(assessment.possible)}" step="any" inputmode="decimal" placeholder="—" value="${escape(assessment.earned)}" data-course-id="${escape(course.id)}" data-category-id="${escape(category.id)}" data-assessment-id="${id}" aria-describedby="error-${id}">
+      <input id="score-${id}" class="score-input" type="number" enterkeyhint="next" min="0" max="${escape(assessment.possible)}" step="any" inputmode="decimal" placeholder="—" value="${escape(assessment.earned)}" data-course-id="${escape(course.id)}" data-category-id="${escape(category.id)}" data-assessment-id="${id}" aria-describedby="possible-${id}" aria-errormessage="error-${id}">
       <span class="score-divider" aria-hidden="true">/</span>
-      <span class="score-possible">${formatNumber(assessment.possible, 2)} <span class="sr-only">points possible</span></span>
+      <span class="score-possible" id="possible-${id}">${formatNumber(assessment.possible, 2)} <span class="sr-only">points possible</span></span>
     </div>
     <span class="assessment-menu">${actionButton('edit-assessment', `Edit ${name}`, 'edit', 'icon-button small-icon')}</span>
-    <span id="error-${id}" class="score-error" hidden>Enter a score from 0 to ${formatNumber(assessment.possible, 2)}.</span>
+    <span id="error-${id}" class="score-error" hidden>Use 0–${formatNumber(assessment.possible, 2)} points. Your previous score is kept.</span>
   </div>`;
 }
 
-function categoryCard(course, category, grade) {
+function quickAdd(kind, fields, open) {
+  const label = kind === 'assessment' ? 'assessment' : 'category';
+  return `<details class="quick-add ${kind}-add" ${open ? 'open' : ''}>
+    <summary class="quick-add-toggle">${icon('plus')} Add ${label}</summary>
+    <form class="quick-form ${kind}-form">
+      ${fields}
+      <button type="submit" class="button button-primary button-small">Add</button>
+      <p class="field-error" role="alert" hidden></p>
+    </form>
+  </details>`;
+}
+
+function assessmentForm(open) {
+  return quickAdd('assessment', `
+    <label class="field"><span>Assessment</span><input name="name" type="text" maxlength="80" placeholder="e.g. Quiz 1" required></label>
+    <label class="field"><span>Max points</span><input name="possible" type="number" min="0.01" max="1000000" step="any" inputmode="decimal" value="100" required></label>
+    <label class="field"><span>Score <span class="sr-only">(optional)</span></span><input name="earned" type="number" min="0" step="any" inputmode="decimal" placeholder="—"></label>
+  `, open);
+}
+
+function categoryForm(open) {
+  return quickAdd('category', `
+    <label class="field"><span>Category</span><input name="name" type="text" maxlength="80" placeholder="e.g. Exams" required></label>
+    <label class="field"><span>Weight (%)</span><input name="weight" type="number" min="0" max="100" step="any" inputmode="decimal" placeholder="e.g. 40" required></label>
+  `, open);
+}
+
+function categoryCard(course, category, grade, open = !category.assessments.length) {
   const weighted = course.method === 'weighted';
-  return `<div class="category-card" data-category="${escape(category.id)}">
+  return `<div class="category-card" data-category="${escape(category.id)}" id="category-${escape(course.id)}-${escape(category.id)}">
     <div class="category-header">
       <div class="category-heading"><h4>${escape(category.name)}</h4><p class="category-total">${categoryStatus(category, grade, weighted)}</p></div>
-      <div class="detail-actions">
-        ${weighted ? actionButton('edit-category', `Edit ${escape(category.name)}`, 'edit', 'icon-button small-icon') : ''}
-        <button type="button" class="button button-secondary button-small" data-action="new-assessment">${icon('plus')} Assessment</button>
-      </div>
+      ${weighted ? actionButton('edit-category', `Edit ${escape(category.name)}`, 'edit', 'icon-button small-icon') : ''}
     </div>
-    <div class="assessment-list">${category.assessments.length ? category.assessments.map((item) => assessmentRow(course, category, item)).join('') : '<p class="placeholder-row">Add an assessment to enter its score.</p>'}</div>
+    <div class="assessment-list">${category.assessments.map((item) => assessmentRow(course, category, item)).join('')}</div>
+    ${assessmentForm(open)}
   </div>`;
 }
 
@@ -181,53 +220,71 @@ function subjectStatus(grade) {
 
 function scoreSummary(course, grade) {
   const ready = grade.graded ? `${Number(grade.points).toFixed(2)} GPA points · ${subjectStatus(grade)}` : 'GPA points appear after the first score';
-  if (course.method !== 'weighted') return ready;
+  if (course.method !== 'weighted' || !course.categories.length) return ready;
   const difference = 100 - grade.weightTotal;
   if (Math.abs(difference) < 0.000001) return ready;
   return `${ready} · Category weights total ${formatPercent(grade.weightTotal)}. Set them to 100% to finalize the grade.`;
 }
 
-function subjectDetails(course, grade) {
-  const weighted = course.method === 'weighted';
-  const manual = course.method === 'letter';
-  let contents;
-  if (manual) {
-    let recorded = 'Set the final letter in subject settings.';
-    if (course.letter && !grade.graded) recorded = `${escape(course.letter)} is unavailable on this GPA scale. Edit the subject to select a supported grade.`;
-    if (grade.graded) recorded = `${escape(grade.letter)} · ${Number(grade.points).toFixed(2)} GPA points`;
-    contents = `<div class="category-card manual-grade"><h4>Final letter grade</h4><p>${recorded}</p></div>`;
-  } else if (course.categories.length) {
-    contents = course.categories.map((category) => categoryCard(course, category, grade.categories.find(({ id }) => id === category.id))).join('');
-  } else {
-    contents = `<p class="placeholder-row">${weighted ? 'Add a grading category, such as Exams or Homework, to set its weight.' : 'Add an assessment to start entering scores.'}</p>`;
-  }
-  return `<div class="subject-detail" id="detail-${escape(course.id)}">
-    <div class="detail-header">
-      <h3>${manual ? 'Recorded grade' : 'Grade breakdown'}</h3>
-      <div class="detail-actions">
-        <button type="button" class="button button-secondary button-small" data-action="edit-subject">${icon('edit')} Edit subject</button>
-        ${weighted ? `<button type="button" class="button button-secondary button-small" data-action="new-category">${icon('plus')} Category</button>` : ''}
-        ${!weighted && !manual && !course.categories.length ? `<button type="button" class="button button-secondary button-small" data-action="new-assessment">${icon('plus')} Assessment</button>` : ''}
-      </div>
-    </div>
-    <div class="category-list">${contents}</div>
-    ${manual ? '' : `<p class="grade-summary">${scoreSummary(course, grade)}</p>`}
+function letterStatus(course, grade) {
+  if (grade.graded) return `${Number(grade.points).toFixed(2)} GPA points`;
+  if (course.letter) return `${course.letter} is unavailable on this GPA scale.`;
+  return '';
+}
+
+function manualGrade(course, grade, scale) {
+  const letter = grade.letter;
+  const labelId = `letter-${escape(course.id)}`;
+  const invalidOption = course.letter && !letter ? '<option disabled selected data-unavailable>Unavailable on this scale</option>' : '';
+  return `<div class="category-card manual-grade">
+    <div class="manual-grade-copy"><h4 id="${labelId}">Final letter grade</h4><p class="manual-grade-status">${escape(letterStatus(course, grade))}</p></div>
+    <select class="direct-letter-select" aria-labelledby="${labelId} subject-${escape(course.id)}">
+      ${invalidOption}
+      ${option('', 'Select grade', letter || course.letter ? null : '')}
+      ${getScaleLetters(scale).map(({ letter: value }) => option(value, value, letter)).join('')}
+    </select>
   </div>`;
+}
+
+function subjectDetails(course, grade, scale) {
+  if (course.method === 'letter') return `<div class="subject-detail">${manualGrade(course, grade, scale)}</div>`;
+
+  const groups = course.categories.length || course.method === 'weighted'
+    ? course.categories
+    : [{ id: '', name: 'Assessments', weight: 100, assessments: [] }];
+  return `<div class="subject-detail">
+    <div class="category-list">${groups.map((category) => categoryCard(course, category, grade.categories.find(({ id }) => id === category.id))).join('')}</div>
+    ${course.method === 'weighted' ? categoryForm(!course.categories.length) : ''}
+    <p class="grade-summary">${scoreSummary(course, grade)}</p>
+  </div>`;
+}
+
+function subjectMeta(course, grade) {
+  return [
+    course.code, plural(Number(course.credits), 'credit'), methods[course.method],
+    grade.graded && !grade.complete ? 'In progress' : '',
+  ].filter(Boolean).join(' · ');
 }
 
 function subjectCard(course, index, scale) {
   const grade = getCourseGrade(course, scale);
-  const isOpen = expandedId === course.id;
   const id = escape(course.id);
-  const label = [course.code, plural(Number(course.credits), 'credit'), methods[course.method]].filter(Boolean).join(' · ');
-  return `<article class="subject-card${isOpen ? ' is-open' : ''}" data-course="${id}">
-    <button type="button" class="subject-row" id="row-${id}" data-action="toggle-subject" aria-expanded="${isOpen}" ${isOpen ? `aria-controls="detail-${id}"` : ''}>
+  return `<article class="subject-card" data-course="${id}">
+    <header class="subject-row">
       <span class="subject-mark" data-tone="${index % 6}">${icon('book')}</span>
-      <span class="subject-main"><strong class="subject-name">${escape(course.name)}</strong><span class="subject-meta">${escape(label)}${grade.graded && !grade.complete ? ' · In progress' : ''}</span></span>
+      <div class="subject-main"><h3 class="subject-name" id="subject-${id}" tabindex="-1">${escape(course.name)}</h3><span class="subject-meta">${escape(subjectMeta(course, grade))}</span></div>
       <span class="subject-grade">${subjectGrade(grade)}</span>
-      ${icon('down', 'chevron')}
-    </button>
-    ${isOpen ? subjectDetails(course, grade) : ''}
+      <div class="subject-actions">
+        <details class="subject-menu">
+          <summary class="icon-button" aria-label="Options for ${escape(course.name)}" title="Subject options">${icon('more')}</summary>
+          <div class="subject-menu-panel">
+            <button type="button" class="subject-menu-item" data-action="edit-subject">${icon('edit')} Subject settings</button>
+            <button type="button" class="subject-menu-item" data-action="delete-subject">${icon('trash')} Delete subject</button>
+          </div>
+        </details>
+      </div>
+    </header>
+    ${subjectDetails(course, grade, scale)}
   </article>`;
 }
 
@@ -252,7 +309,8 @@ function dashboard(semester, scale) {
   <section class="stats-grid" id="stats" aria-label="GPA and credits">${statsMarkup(semester, scale)}</section>
   <section class="subjects-section" aria-labelledby="subjects-heading">
     <div class="section-header">
-      <div class="section-heading"><span class="section-icon">${icon('book')}</span><div><h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2>${semester.courses.length ? '<p class="section-subtitle">Open a subject to update its grades.</p>' : ''}</div></div>
+      <div class="section-heading"><span class="section-icon">${icon('book')}</span><h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2></div>
+      ${semester.courses.length > 1 ? `<div class="subject-jump"><label for="subject-jump" class="sr-only">Jump to subject</label><select class="subject-jump-select" id="subject-jump"><option value="">Jump to subject</option>${semester.courses.map(({ id, name }) => option(id, name)).join('')}</select></div>` : ''}
     </div>
     <div class="subject-list">${semester.courses.length ? semester.courses.map((course, index) => subjectCard(course, index, scale)).join('') : emptySubjects()}</div>
   </section>`;
@@ -262,13 +320,10 @@ function render() {
   const { semesters, scale } = workspace();
   const semester = activeSemester();
   app.innerHTML = `<div class="app-shell">
-    ${sidebar(semesters, semester?.id)}
+    ${sidebar(semesters, semester, scale)}
     <main class="main"><div class="main-inner">
       <header class="topbar"><div class="breadcrumb">${icon('grid')} <span>Workspace</span>${icon('chevron', 'breadcrumb-divider')}<strong>Semesters</strong></div>
-        <div class="topbar-actions">
-          <button type="button" class="scale-button" data-action="settings">${icon('target')} <span>${scaleName(scale)}</span></button>
-          ${semester ? actionButton('edit-semester', 'Edit semester', 'edit') : ''}
-        </div>
+        <div class="topbar-actions">${toolbarActions(semester, scale)}</div>
       </header>
       ${demoWorkspace ? `<div class="page-notice"><span class="notice-copy"><strong>Example workspace.</strong> Explore with sample grades.</span><button type="button" class="button button-secondary button-small" data-action="exit-demo">Back to my tracker</button></div>` : ''}
       ${semester ? dashboard(semester, scale) : `<section class="hero"><div class="hero-copy"><h1 id="semester-name" tabindex="-1">Your semesters</h1><p class="hero-description">Add a semester to start tracking your grades.</p></div><button type="button" class="button button-primary" data-action="new-semester">${icon('plus')} New semester</button></section>`}
@@ -315,15 +370,14 @@ function methodHelp(method) {
 }
 
 function subjectFields(course) {
-  const method = course?.method ?? 'weighted';
-  const letters = getScaleLetters(workspace().scale);
-  const letterOptions = letters.map(({ letter, points }) => option(letter, `${letter} · ${points.toFixed(2)} GPA points`, course?.letter)).join('');
+  const method = course?.method ?? 'points';
+  const letterOptions = getScaleLetters(workspace().scale).map(({ letter, points }) => option(letter, `${letter} · ${points.toFixed(2)} GPA points`)).join('');
 
   return `${textField('Subject name', 'name', course?.name, 'e.g. Calculus II')}
     <div class="field-row">${textField('Subject code (optional)', 'code', course?.code, 'e.g. MATH 202', false)}
     ${numberField('Credit hours', 'credits', course?.credits ?? 3, 0, 99)}</div>
     ${field('Grading method', 'method', `<select id="field-method" name="method" aria-describedby="help-method">${Object.entries(methods).map(([key, label]) => option(key, label, method)).join('')}</select>`, { help: methodHelp(method) })}
-    ${field('Final letter grade', 'letter', `<select id="field-letter" name="letter">${option('', 'Awaiting final grade', course?.letter)}${letterOptions}</select>`, { fieldClass: 'letter-field', hidden: method !== 'letter' })}`;
+    ${!course ? field('Final letter grade (optional)', 'letter', `<select id="field-letter" name="letter">${option('', 'Select grade', '')}${letterOptions}</select>`, { fieldClass: 'letter-field', hidden: method !== 'letter' }) : ''}`;
 }
 
 function scaleFields() {
@@ -351,26 +405,23 @@ function dialogContent(type, context) {
         title: course ? 'Edit subject' : 'Add subject',
         body: subjectFields(course),
         submit: course ? 'Save subject' : 'Add subject',
-        deleteLabel: course ? 'Delete subject' : '',
       };
-    case 'new-category':
     case 'edit-category':
       return {
-        title: category ? 'Edit category' : 'Add grading category',
-        body: `${textField('Category name', 'name', category?.name, 'e.g. Exams')}
-          ${numberField('Weight (%)', 'weight', category?.weight ?? 25, 0, 100)}
+        title: 'Edit category',
+        body: `${textField('Category name', 'name', category.name, 'e.g. Exams')}
+          ${numberField('Weight (%)', 'weight', category.weight, 0, 100)}
           <p class="field-help">Your category weights should add up to 100%.</p>`,
-        submit: category ? 'Save category' : 'Add category',
-        deleteLabel: category ? 'Delete category' : '',
+        submit: 'Save category',
+        deleteLabel: 'Delete category',
       };
-    case 'new-assessment':
     case 'edit-assessment':
       return {
-        title: assessment ? 'Edit assessment' : 'Add assessment',
-        body: `${textField('Assessment name', 'name', assessment?.name, 'e.g. Midterm exam')}
-          ${numberField('Points possible', 'possible', assessment?.possible ?? 100, 0.01, 1000000)}`,
-        submit: assessment ? 'Save assessment' : 'Add assessment',
-        deleteLabel: assessment ? 'Delete assessment' : '',
+        title: 'Edit assessment',
+        body: `${textField('Assessment name', 'name', assessment.name, 'e.g. Midterm exam')}
+          ${numberField('Points possible', 'possible', assessment.possible, 0.01, 1000000)}`,
+        submit: 'Save assessment',
+        deleteLabel: 'Delete assessment',
       };
     case 'settings':
       return { title: 'GPA settings', body: scaleFields(), submit: 'Save settings' };
@@ -395,59 +446,75 @@ function openDialog(type, context, trigger) {
     <footer class="modal-actions">
       ${content.deleteLabel ? `<button type="button" class="button button-ghost delete-button" data-action="confirm-delete">${icon('trash')}<span>${content.deleteLabel}</span></button>` : ''}
       <span class="modal-spacer"></span>
-      <button type="button" class="button button-secondary" data-action="${type === 'confirm' ? 'cancel-delete' : 'close'}">Cancel</button>
+      <button type="button" class="button button-secondary" data-action="${type === 'confirm' && context.returnToEditor ? 'cancel-delete' : 'close'}">Cancel</button>
       <button type="submit" class="button ${content.dangerous ? 'button-danger' : 'button-primary'}">${content.submit}</button>
     </footer>
   </form>`;
 
   if (!editor.open) editor.showModal();
-  editor.querySelector('input, select, [data-action="cancel-delete"]')?.focus();
+  if (type === 'confirm') editor.querySelector('.modal-actions .button-secondary').focus();
+  else editor.querySelector('input, select')?.focus();
+}
+
+function selectSemester(id, focusSelector) {
+  if (activeSemester()?.id === id) return;
+  workspace().activeId = id;
+  save();
+  render();
+  document.querySelector(focusSelector)?.focus();
+}
+
+function focusSubject(id) {
+  const title = document.getElementById(`subject-${id}`);
+  title?.closest('.subject-card').scrollIntoView({ block: 'start' });
+  title?.focus({ preventScroll: true });
 }
 
 function handleAppClick(event) {
-  const button = event.target.closest('button[data-action]');
+  const target = event.target;
+  app.querySelectorAll('.subject-menu[open]').forEach((menu) => {
+    if (!menu.contains(target)) menu.open = false;
+  });
+  const button = target.closest('button[data-action]');
   if (!button) return;
+
   const { action, id } = button.dataset;
   const semester = activeSemester();
-  const course = findCourse(button.closest('[data-course]')?.dataset.course);
+  const card = button.closest('.subject-card');
+  const course = findCourse(card?.dataset.course);
   const category = course?.categories.find((item) => item.id === button.closest('[data-category]')?.dataset.category);
-  const assessment = category?.assessments.find((item) => item.id === button.closest('.assessment-row')?.querySelector('.score-input').dataset.assessmentId);
+  const assessmentId = button.closest('.assessment-row')?.querySelector('.score-input')?.dataset.assessmentId;
+  const assessment = category?.assessments.find((item) => item.id === assessmentId);
+  const menu = button.closest('.subject-menu');
+  const trigger = menu?.querySelector('summary') ?? button;
+  if (menu) menu.open = false;
 
   switch (action) {
     case 'select-semester':
-      if (semester?.id === id) return;
-      workspace().activeId = id;
-      expandedId = null;
-      save();
-      render();
-      document.querySelector('#semester-name').focus();
-      return;
-    case 'toggle-subject':
-      expandedId = expandedId === course.id ? null : course.id;
-      render();
-      document.getElementById(`row-${course.id}`)?.focus({ preventScroll: true });
+      selectSemester(id, '#semester-name');
       return;
     case 'start-demo': {
       const semesters = exampleSemesters();
       demoWorkspace = { semesters, activeId: semesters[0].id, scale: DEFAULT_GPA_SCALE };
-      expandedId = null;
       render();
       document.querySelector('#semester-name').focus();
       return;
     }
     case 'exit-demo':
       demoWorkspace = null;
-      expandedId = null;
       render();
       document.querySelector('#semester-name').focus();
       return;
     case 'new-semester':
     case 'new-subject':
     case 'settings':
-      openDialog(action, {}, button);
+      openDialog(action, {}, trigger);
+      return;
+    case 'delete-subject':
+      openDialog('confirm', { item: course, description: '', deleteLabel: 'Delete subject', previous: { semester, course } }, trigger);
       return;
     default:
-      openDialog(action, { semester, course, category, assessment }, button);
+      openDialog(action, { semester, course, category, assessment }, trigger);
   }
 }
 
@@ -457,7 +524,7 @@ function confirmDelete() {
   let description = '';
   if (current.type === 'edit-semester' && current.semester.courses.length) description = ' and all of its subjects';
   if (current.type === 'edit-category' && current.category.assessments.length) description = ' and all of its assessments';
-  openDialog('confirm', { item, description, deleteLabel: current.deleteLabel, previous: current });
+  openDialog('confirm', { item, description, deleteLabel: current.deleteLabel, previous: current, returnToEditor: true });
 }
 
 function removeItem({ semester, course, category, assessment }) {
@@ -471,14 +538,12 @@ function removeItem({ semester, course, category, assessment }) {
   }
   if (course) {
     semester.courses = semester.courses.filter(({ id }) => id !== course.id);
-    expandedId = null;
     return;
   }
   const { semesters } = workspace();
   const index = semesters.indexOf(semester);
   semesters.splice(index, 1);
   workspace().activeId = (semesters[index] ?? semesters.at(-1))?.id ?? null;
-  expandedId = null;
 }
 
 function formError(message, name) {
@@ -498,14 +563,14 @@ function handleDialogSubmit(event) {
   }
   const { type, semester, course, category, assessment, previous } = dialogState;
   let message = 'Changes saved';
-  let focusId = course ? `row-${course.id}` : 'semester-name';
+  let focusId = course ? `subject-${course.id}` : 'semester-name';
+  let addedSubject;
 
   switch (type) {
     case 'new-semester': {
       const added = createSemester(name);
       workspace().semesters.push(added);
       workspace().activeId = added.id;
-      expandedId = null;
       message = 'Semester added';
       break;
     }
@@ -521,31 +586,18 @@ function handleDialogSubmit(event) {
         credits: Number(values.get('credits')),
         method: values.get('method'),
       });
-      if (subject.method === 'letter') subject.letter = values.get('letter');
+      if (!course && subject.method === 'letter') subject.letter = values.get('letter');
       if (!course) {
         activeSemester().courses.push(subject);
         message = 'Subject added';
+        addedSubject = subject.id;
       }
-      expandedId = subject.id;
-      focusId = `row-${subject.id}`;
+      focusId = `subject-${subject.id}`;
       break;
     }
-    case 'new-category':
-      course.categories.push(createCategory(name, Number(values.get('weight'))));
-      message = 'Category added';
-      break;
     case 'edit-category':
       Object.assign(category, { name, weight: Number(values.get('weight')) });
       break;
-    case 'new-assessment': {
-      const group = category ?? createCategory('Assessments', 100);
-      if (!category) course.categories.push(group);
-      const item = createAssessment(name, Number(values.get('possible')));
-      group.assessments.push(item);
-      focusId = `score-${item.id}`;
-      message = 'Assessment added';
-      break;
-    }
     case 'edit-assessment': {
       const possible = Number(values.get('possible'));
       if (assessment.earned !== '' && Number(assessment.earned) > possible) {
@@ -561,7 +613,7 @@ function handleDialogSubmit(event) {
       break;
     case 'confirm':
       removeItem(previous);
-      focusId = previous.category && previous.course ? `row-${previous.course.id}` : 'semester-name';
+      focusId = previous.category && previous.course ? `subject-${previous.course.id}` : 'semester-name';
       message = 'Deleted';
       break;
   }
@@ -569,7 +621,8 @@ function handleDialogSubmit(event) {
   editor.close();
   save();
   render();
-  document.getElementById(focusId)?.focus({ preventScroll: true });
+  if (addedSubject) focusSubject(addedSubject);
+  else document.getElementById(focusId)?.focus({ preventScroll: true });
   notify(message);
 }
 
@@ -583,6 +636,84 @@ function handleDialogClick(event) {
   }
 }
 
+function refreshGrade(card, course, categoryElement) {
+  const scale = workspace().scale;
+  const grade = getCourseGrade(course, scale);
+  card.querySelector('.subject-grade').innerHTML = subjectGrade(grade);
+  card.querySelector('.subject-meta').textContent = subjectMeta(course, grade);
+  if (course.method === 'letter') {
+    card.querySelector('.manual-grade-status').textContent = letterStatus(course, grade);
+  } else {
+    card.querySelector('.grade-summary').textContent = scoreSummary(course, grade);
+  }
+  if (categoryElement) {
+    const id = categoryElement.dataset.category;
+    const category = course.categories.find((item) => item.id === id);
+    const categoryGrade = grade.categories.find((item) => item.id === id);
+    categoryElement.querySelector('.category-total').textContent = categoryStatus(category, categoryGrade, course.method === 'weighted');
+  }
+  document.querySelector('#stats').innerHTML = statsMarkup(activeSemester(), scale);
+}
+
+function quickFormError(form, message, fieldName) {
+  const error = form.querySelector('.field-error');
+  error.textContent = message;
+  error.hidden = false;
+  form.elements.namedItem(fieldName).focus();
+}
+
+function handleQuickSubmit(event) {
+  const form = event.target;
+  if (!form.matches('.quick-form')) return;
+  event.preventDefault();
+
+  const values = new FormData(form);
+  const name = values.get('name').trim();
+  if (!name) {
+    quickFormError(form, 'Enter a name to continue.', 'name');
+    return;
+  }
+  const card = form.closest('.subject-card');
+  const course = findCourse(card.dataset.course);
+  let categoryElement;
+
+  if (form.matches('.category-form')) {
+    const category = createCategory(name, Number(values.get('weight')));
+    course.categories.push(category);
+    card.querySelector('.category-list').insertAdjacentHTML('beforeend', categoryCard(course, category));
+    categoryElement = document.getElementById(`category-${course.id}-${category.id}`);
+    form.closest('details').open = false;
+  } else {
+    const possible = Number(values.get('possible'));
+    const earned = values.get('earned') === '' ? '' : Number(values.get('earned'));
+    if (earned !== '' && earned > possible) {
+      quickFormError(form, `Enter a score from 0 to ${formatNumber(possible, 2)}.`, 'earned');
+      return;
+    }
+
+    categoryElement = form.closest('.category-card');
+    const existing = course.categories.find(({ id }) => id === categoryElement.dataset.category);
+    const category = existing ?? createCategory('Assessments', 100);
+    const assessment = createAssessment(name, possible);
+    assessment.earned = earned;
+    category.assessments.push(assessment);
+
+    if (existing) {
+      categoryElement.querySelector('.assessment-list').insertAdjacentHTML('beforeend', assessmentRow(course, category, assessment));
+    } else {
+      course.categories.push(category);
+      categoryElement.outerHTML = categoryCard(course, category, null, true);
+      categoryElement = document.getElementById(`category-${course.id}-${category.id}`);
+    }
+  }
+
+  form.reset();
+  form.querySelector('.field-error').hidden = true;
+  save();
+  refreshGrade(card, course, categoryElement);
+  categoryElement.querySelector('input[name="name"]').focus();
+}
+
 function updateScore(input) {
   const { courseId, categoryId, assessmentId } = input.dataset;
   const course = findCourse(courseId);
@@ -590,36 +721,67 @@ function updateScore(input) {
   const assessment = category?.assessments.find(({ id }) => id === assessmentId);
   if (!assessment) return;
 
+  if (!scoreEditStart.has(input)) scoreEditStart.set(input, assessment.earned);
   const valid = input.validity.valid;
   document.getElementById(`error-${assessmentId}`).hidden = valid;
   input.setAttribute('aria-invalid', String(!valid));
-  if (!valid) return;
+  let earned = scoreEditStart.get(input);
+  if (valid) earned = input.value === '' ? '' : input.valueAsNumber;
+  if (earned === assessment.earned) return;
 
-  assessment.earned = input.value === '' ? '' : input.valueAsNumber;
+  assessment.earned = earned;
   save();
+  refreshGrade(input.closest('.subject-card'), course, input.closest('.category-card'));
+}
 
-  const scale = workspace().scale;
-  const grade = getCourseGrade(course, scale);
-  const card = input.closest('.subject-card');
-  card.querySelector('.subject-grade').innerHTML = subjectGrade(grade);
-  card.querySelector('.subject-meta').textContent = [
-    course.code, plural(Number(course.credits), 'credit'), methods[course.method],
-    grade.graded && !grade.complete ? 'In progress' : '',
-  ].filter(Boolean).join(' · ');
-  card.querySelector('.grade-summary').textContent = scoreSummary(course, grade);
-  input.closest('.category-card').querySelector('.category-total').textContent = categoryStatus(category, grade.categories.find(({ id }) => id === categoryId), course.method === 'weighted');
-  document.querySelector('#stats').innerHTML = statsMarkup(activeSemester(), scale);
+function handleAppChange({ target }) {
+  if (target.matches('.semester-select')) {
+    selectSemester(target.value, '#semester-select');
+  } else if (target.matches('.subject-jump-select') && target.value) {
+    const id = target.value;
+    target.selectedIndex = 0;
+    focusSubject(id);
+  } else if (target.matches('.direct-letter-select')) {
+    const card = target.closest('.subject-card');
+    const course = findCourse(card.dataset.course);
+    course.letter = target.value;
+    target.querySelector('[data-unavailable]')?.remove();
+    save();
+    refreshGrade(card, course);
+  }
+}
+
+function handleAppKeydown(event) {
+  const { target, key } = event;
+  const menu = target.closest('.subject-menu[open]');
+  if (key === 'Escape' && menu) {
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  }
+  if (key === 'Enter' && target.matches('.score-input') && target.validity.valid) {
+    event.preventDefault();
+    const inputs = [...app.querySelectorAll('.score-input, .direct-letter-select')];
+    const next = inputs[inputs.indexOf(target) + 1];
+    if (next) next.focus();
+    else target.blur();
+  }
 }
 
 app.addEventListener('click', handleAppClick);
+app.addEventListener('change', handleAppChange);
+app.addEventListener('submit', handleQuickSubmit);
+app.addEventListener('keydown', handleAppKeydown);
+app.addEventListener('focusout', ({ target }) => scoreEditStart.delete(target));
 app.addEventListener('input', ({ target }) => {
   if (target.matches('.score-input')) updateScore(target);
+  if (target.form?.matches('.quick-form')) target.form.querySelector('.field-error').hidden = true;
 });
 editor.addEventListener('click', handleDialogClick);
 editor.addEventListener('submit', handleDialogSubmit);
 editor.addEventListener('change', ({ target }) => {
   if (target.name === 'method') {
-    editor.querySelector('.letter-field').hidden = target.value !== 'letter';
+    const letterField = editor.querySelector('.letter-field');
+    if (letterField) letterField.hidden = target.value !== 'letter';
     editor.querySelector('#help-method').textContent = methodHelp(target.value);
   }
 });
