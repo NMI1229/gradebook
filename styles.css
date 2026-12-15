@@ -1,29 +1,29 @@
-/* A paper gradebook: green cover, ledger pages. Red is only for lost marks and errors. */
+/* A paper gradebook in the dark: charcoal cover and pages, blue for marks earned. Red is only for lost marks, failing grades, errors and deleting. */
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
   font-family: 'Avenir Next', 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif;
   font-synthesis: none;
-  --cover: light-dark(#14452f, #123626);
-  --cover-hover: light-dark(#1b553c, #1b4a35);
-  --cover-ink: #eef6ef;
-  --cover-muted: #a9c8b5;
-  --page: light-dark(#edf3ec, #111815);
-  --surface: light-dark(#fcfdfb, #19221d);
-  --field: light-dark(#ffffff, #111815);
-  --ink: light-dark(#17251d, #e6efe8);
-  --muted: light-dark(#53665a, #9fb3a6);
-  --rule: light-dark(#d3dfd3, #2d3b33);
-  --field-line: light-dark(#6e8477, #6f8679);
-  --green: light-dark(#1b6b46, #7fcf9f);
-  --green-hover: light-dark(#145537, #9bdcb5);
-  --green-soft: light-dark(#dcebdd, #21392c);
-  --on-green: light-dark(#ffffff, #0d1f16);
-  --open: light-dark(#cfddd0, #3a4b41);
-  --red: light-dark(#bf2c20, #ff8a7a);
-  --red-soft: light-dark(#fae5e1, #43241f);
+  --cover: #23272c;
+  --cover-hover: #2f343a;
+  --cover-ink: #eceef0;
+  --cover-muted: #a3abb3;
+  --page: #141619;
+  --surface: #1d2024;
+  --field: #141619;
+  --ink: #eceef0;
+  --muted: #a0a8b0;
+  --rule: #2e3338;
+  --field-line: #76818b;
+  --accent: #62b0ee;
+  --accent-hover: #86c4f5;
+  --accent-soft: #1f3446;
+  --on-accent: #0b1a26;
+  --open: #3b424a;
+  --red: #ff8577;
+  --red-soft: #43241f;
   --radius: 12px;
   --radius-small: 7px;
-  --shadow: 0 12px 32px light-dark(#17251d2e, #00000080);
+  --shadow: 0 12px 32px #00000080;
   --control-height: 38px;
   --gutter: clamp(24px, 4vw, 56px);
   --sidebar-width: 232px;
@@ -46,7 +46,7 @@ button, input, select { font: inherit; }
 button { color: inherit; cursor: pointer; }
 button, input, select, summary { -webkit-tap-highlight-color: transparent; }
 :where(button, input, select, summary, h1, h3):focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -159,7 +159,7 @@ small { font-size: 13px; }
   margin-bottom: 28px;
   padding: 8px 8px 8px 16px;
   border-radius: var(--radius);
-  background: var(--green-soft);
+  background: var(--accent-soft);
 }
 
 .page-notice .button { flex: 0 0 auto; }
@@ -187,16 +187,16 @@ small { font-size: 13px; }
 }
 
 .button svg { width: 16px; height: 16px; }
-.button-primary { background: var(--green); color: var(--on-green); }
-.button-primary:hover { background: var(--green-hover); }
+.button-primary { background: var(--accent); color: var(--on-accent); }
+.button-primary:hover { background: var(--accent-hover); }
 .button-secondary { border-color: var(--field-line); }
-.button-secondary:hover { background: var(--green-soft); }
-.button-danger { background: var(--red); color: light-dark(#ffffff, #2a0f0b); }
+.button-secondary:hover { background: var(--accent-soft); }
+.button-danger { background: var(--red); color: #2a0f0b; }
 .button-danger:hover { filter: brightness(.92); }
 .delete-button { padding-inline: 8px; color: var(--red); }
 .delete-button:hover { background: var(--red-soft); }
 .icon-button { flex: 0 0 auto; width: var(--control-height); padding: 0; color: var(--muted); }
-.icon-button:hover { background: var(--green-soft); color: var(--ink); }
+.icon-button:hover { background: var(--accent-soft); color: var(--ink); }
 
 /* GPA figures */
 .stats {
@@ -249,15 +249,15 @@ small { font-size: 13px; }
   display: grid;
   place-items: center;
   height: 54px;
-  border: 2px solid var(--green);
+  border: 2px solid var(--accent);
   border-radius: 10px;
-  color: var(--green);
+  color: var(--accent);
   font-size: 25px;
   font-weight: 700;
   line-height: 1;
 }
 
-.grade-letter[data-state='final'] { background: var(--green); color: var(--on-green); }
+.grade-letter[data-state='final'] { background: var(--accent); color: var(--on-accent); }
 .grade-letter[data-state='failing'] { border-color: var(--red); color: var(--red); }
 .grade-letter[data-state='pending'] { border: 2px dashed var(--field-line); color: var(--muted); }
 
@@ -274,14 +274,14 @@ small { font-size: 13px; }
 .marks-legend li::before { width: 8px; height: 8px; border-radius: 2px; content: ''; }
 .marks-legend strong { color: var(--ink); font-weight: 600; }
 .marks-bar span, .marks-legend li::before { background: var(--open); }
-.marks-bar [data-kind='earned'], .marks-legend [data-kind='earned']::before { background: var(--green); }
+.marks-bar [data-kind='earned'], .marks-legend [data-kind='earned']::before { background: var(--accent); }
 .marks-bar [data-kind='lost'], .marks-legend [data-kind='lost']::before { background: var(--red); }
 
 .subject-menu { grid-area: menu; position: relative; }
 .subject-menu[open] { z-index: 3; }
 .subject-menu > summary { list-style: none; cursor: pointer; }
 .subject-menu > summary::-webkit-details-marker { display: none; }
-.subject-menu[open] > summary { background: var(--green-soft); color: var(--ink); }
+.subject-menu[open] > summary { background: var(--accent-soft); color: var(--ink); }
 .subject-menu-panel {
   position: absolute;
   inset-block-start: calc(100% + 4px);
@@ -307,7 +307,7 @@ small { font-size: 13px; }
   text-align: start;
 }
 
-.subject-menu-item:hover { background: var(--green-soft); }
+.subject-menu-item:hover { background: var(--accent-soft); }
 .subject-menu-item[data-action='delete-subject'] { color: var(--red); }
 .subject-menu-item[data-action='delete-subject']:hover { background: var(--red-soft); }
 
@@ -355,7 +355,7 @@ small { font-size: 13px; }
   margin-top: 4px;
   padding-inline: 2px 8px;
   border-radius: var(--radius-small);
-  color: var(--green);
+  color: var(--accent);
   font-size: 14px;
   font-weight: 600;
   list-style: none;
@@ -393,8 +393,8 @@ small { font-size: 13px; }
 
 .marks-progress { width: 100%; height: 6px; overflow: hidden; border: 0; border-radius: 3px; background: var(--open); appearance: none; }
 .marks-progress::-webkit-progress-bar { background: var(--open); }
-.marks-progress::-webkit-progress-value { background: var(--green); }
-.marks-progress::-moz-progress-bar { background: var(--green); }
+.marks-progress::-webkit-progress-value { background: var(--accent); }
+.marks-progress::-moz-progress-bar { background: var(--accent); }
 
 /* Fields */
 .field { display: grid; align-content: start; gap: 5px; min-width: 0; }
@@ -418,12 +418,12 @@ input, select {
 select {
   padding-inline-end: 32px;
   appearance: none;
-  background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236f8a7c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 16px;
+  background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b959e' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 16px;
   text-overflow: ellipsis;
 }
 
 input::placeholder { color: var(--muted); opacity: 1; }
-:is(input, select):hover { border-color: var(--green); }
+:is(input, select):hover { border-color: var(--accent); }
 input[aria-invalid='true'] { border-color: var(--red); outline-color: var(--red); }
 
 /* Dialog and toast */
@@ -440,7 +440,7 @@ input[aria-invalid='true'] { border-color: var(--red); outline-color: var(--red)
   box-shadow: var(--shadow);
 }
 
-.modal::backdrop { background: #0a1a12a6; }
+.modal::backdrop { background: #000000a6; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 16px 0 24px; }
 .modal-header h2 { font-size: 22px; font-weight: 700; }
 .modal-body { display: grid; gap: 16px; padding: 18px 24px 24px; }
@@ -456,8 +456,8 @@ input[aria-invalid='true'] { border-color: var(--red); outline-color: var(--red)
   max-width: min(340px, 100% - 32px);
   padding: 11px 16px;
   border-radius: var(--radius-small);
-  background: var(--cover);
-  color: var(--cover-ink);
+  background: var(--ink);
+  color: var(--page);
   font-weight: 600;
   box-shadow: var(--shadow);
 }
