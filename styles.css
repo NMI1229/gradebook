@@ -163,6 +163,9 @@ small { font-size: 13px; }
 }
 
 .page-notice .button { flex: 0 0 auto; }
+.notice-problem { flex-wrap: wrap; background: var(--red-soft); }
+.notice-problem .notice-copy { flex: 1 1 300px; }
+.notice-actions { display: flex; gap: 4px; }
 
 .hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .hero-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -402,6 +405,9 @@ small { font-size: 13px; }
 .field > label, label.field { font-size: 14px; font-weight: 600; }
 .field-help { color: var(--muted); font-size: 14px; font-weight: 400; }
 .field-error { color: var(--red); font-size: 14px; }
+.backup { display: grid; gap: 5px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.backup h3 { font-size: 14px; font-weight: 600; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 7px; }
 
 input, select {
   min-width: 0;
