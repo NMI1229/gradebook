@@ -246,7 +246,7 @@ small { font-size: 13px; }
 .grade-columns { display: flex; gap: 6px; margin: 8px -4px 6px; padding: 4px; overflow-x: auto; scrollbar-width: thin; }
 .grade-column { flex: 1 1 0; min-width: 44px; }
 .grade-column-button { display: grid; gap: 7px; width: 100%; padding: 0; border: 0; border-radius: 8px; background: none; text-align: start; }
-.grade-column-track { display: flex; align-items: flex-end; height: 172px; overflow: hidden; border-radius: 8px; background: var(--surface); }
+.grade-column-track { display: flex; align-items: flex-end; height: 156px; overflow: hidden; border-radius: 8px; background: var(--surface); }
 .grade-column-fill {
   flex: 1;
   min-width: 0;
@@ -378,7 +378,7 @@ small { font-size: 13px; }
 .marks-note[data-status='over'] { color: var(--red); font-weight: 500; }
 :is(.marks-note, .manual-grade-status, .weight-note, .category-list):empty { display: none; }
 
-.score-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; }
+.score-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .marks-list, .assessment-list { display: contents; }
 
 .score-tile {
@@ -386,7 +386,7 @@ small { font-size: 13px; }
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 86px;
+  min-height: 80px;
   overflow: hidden;
   border-radius: 10px;
   background: var(--field);
@@ -394,19 +394,19 @@ small { font-size: 13px; }
 
 .score-tile:has(.score-input:focus) { box-shadow: inset 0 0 0 2px var(--accent); }
 .score-tile:has(.score-input[aria-invalid='true']) { box-shadow: inset 0 0 0 2px var(--red); }
-.score-name { flex: 1; padding: 10px 34px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; cursor: text; }
-.score-fields { display: flex; align-items: baseline; padding-inline-end: 12px; color: var(--muted); font-size: 14px; white-space: nowrap; }
+.score-name { flex: 1; padding: 9px 32px 0 11px; color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; cursor: text; }
+.score-fields { display: flex; align-items: baseline; padding-inline-end: 11px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .score-input {
   flex: 1;
   width: 0;
   min-height: 0;
-  padding: 2px 6px 7px 12px;
+  padding: 1px 2px 6px 11px;
   border: 0;
   outline: none;
   background: transparent;
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -.01em;
+  letter-spacing: -.02em;
   appearance: textfield;
 }
 
@@ -414,7 +414,7 @@ small { font-size: 13px; }
 .score-input::-webkit-inner-spin-button, .score-input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
 .score-edit { position: absolute; inset: 0 0 auto auto; width: 34px; min-height: 34px; color: var(--field-line); }
 .score-edit svg { width: 15px; height: 15px; }
-.score-error { padding: 6px 12px 8px; color: var(--red); font-size: 13px; line-height: 1.35; }
+.score-error { padding: 6px 11px 8px; color: var(--red); font-size: 13px; line-height: 1.35; }
 
 /* The ruled line under a score fills with the marks earned. */
 .score-progress { display: block; width: 100%; height: 3px; border: 0; background: var(--rule-strong); appearance: none; }
@@ -453,10 +453,8 @@ small { font-size: 13px; }
 .quick-add-toggle:hover { color: var(--accent-hover); }
 .assessment-add:not([open]) > .quick-add-toggle { justify-content: center; gap: 5px; width: 100%; height: 100%; padding-inline: 4px; font-size: 13px; border: 1px dashed var(--rule-strong); border-radius: 10px; }
 .assessment-add:not([open]) > .quick-add-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
-.marks-panel:has([data-status='complete']) .assessment-add:not([open]) { grid-column: 1 / -1; }
-.marks-panel:has([data-status='complete']) .assessment-add:not([open]) > .quick-add-toggle { width: fit-content; padding-inline: 2px 8px; border: 0; background: none; }
 .category-add { margin-top: 10px; }
-:is(.category-add, .marks-panel:has([data-status='complete']) .assessment-add):not([open]) { margin-bottom: -8px; }
+.category-add:not([open]) { margin-bottom: -8px; }
 .quick-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; padding-block: 2px 6px; }
 .quick-form input { width: 100%; }
 .quick-form > :first-child, .quick-form > .field-error { grid-column: 1 / -1; }
