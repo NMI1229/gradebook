@@ -4,9 +4,11 @@ import {
 } from './grading.js';
 import { icon } from './icons.js';
 import { exampleSemesters, standardParts } from './demo.js';
-import { convertCourseToMarks, upgradeMarksWorkspace } from './marks-storage.js';
+import { convertCourseToMarks } from './marks-storage.js';
+import { parseWorkspace, sameRecords, serializeBackup } from './workspace.js';
 
 const STORAGE_KEY = 'gradebook-semesters-v1';
+const UNREADABLE_KEY = `${STORAGE_KEY}-unreadable`;
 const app = document.querySelector('#app');
 const editor = document.querySelector('#editor');
 const toast = document.querySelector('#toast');
@@ -23,10 +25,11 @@ const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
 })[character]);
 const formatNumber = (value, digits = 1) => Number(value).toLocaleString('en', { maximumFractionDigits: digits });
 const formatGpa = (value) => value == null ? '—' : Number(value).toFixed(2);
-const formatPercent = (value) => `${formatNumber(value)}%`;
+const formatPercent = (value) => `${formatNumber(value, 2)}%`;
 const plural = (count, noun) => `${formatNumber(count)} ${noun}${count === 1 ? '' : 's'}`;
 
 let storageAvailable = true;
+let unreadableCopy = null;
 let ownWorkspace = loadWorkspace();
 let demoWorkspace = null;
 const scoreEditStart = new WeakMap();
@@ -35,18 +38,62 @@ let returnFocus = null;
 let toastTimer;
 
 function loadWorkspace() {
+  let saved = null;
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const workspace = JSON.parse(saved);
-      if (Array.isArray(workspace.semesters) && Object.hasOwn(GPA_SCALES, workspace.scale)) return upgradeMarksWorkspace(workspace);
-    }
+    saved = localStorage.getItem(STORAGE_KEY);
+    unreadableCopy = localStorage.getItem(UNREADABLE_KEY);
   } catch {
     storageAvailable = false;
   }
 
+  if (saved) {
+    try {
+      return parseWorkspace(saved);
+    } catch {
+      keepUnreadableCopy(saved);
+    }
+  }
+
   const semester = createSemester('Semester 1');
   return { semesters: [semester], activeId: semester.id, scale: DEFAULT_GPA_SCALE, marksUpgrade: 1 };
+}
+
+/** Sets data the app can't read aside, because the next save replaces it. */
+function keepUnreadableCopy(saved) {
+  unreadableCopy = saved;
+  try {
+    localStorage.setItem(UNREADABLE_KEY, saved);
+  } catch {
+    storageAvailable = false;
+  }
+}
+
+function deleteUnreadableCopy() {
+  unreadableCopy = null;
+  try {
+    localStorage.removeItem(UNREADABLE_KEY);
+  } catch {
+    storageAvailable = false;
+  }
+}
+
+/** Takes in edits from another tab, so saving here doesn't undo them. */
+function syncFromStorage() {
+  let incoming;
+  try {
+    incoming = parseWorkspace(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return;
+  }
+  if (sameRecords(incoming, ownWorkspace)) return;
+
+  const { activeId } = ownWorkspace;
+  if (incoming.semesters.some(({ id }) => id === activeId)) incoming.activeId = activeId;
+  ownWorkspace = incoming;
+  if (demoWorkspace) return;
+  if (editor.open) editor.close();
+  render();
+  notify('Updated from another tab');
 }
 
 function save() {
@@ -116,7 +163,7 @@ function sidebar(semesters, semester, scale) {
       <button type="button" class="new-semester" data-action="new-semester">${icon('plus')} New semester</button>
     </div>
     <div class="sidebar-footer${!storageAvailable && !demoWorkspace ? ' storage-unavailable' : ''}">
-      <button type="button" class="settings-button" data-action="settings">${icon('settings')} <span>GPA settings <small>${scaleName(scale)}</small></span></button>
+      <button type="button" class="settings-button" data-action="settings">${icon('settings')} <span>Settings <small>${scaleName(scale)}</small></span></button>
       <p class="storage-status" role="status"><span id="storage-label">${storageLabel()}</span></p>
     </div>
   </aside>`;
@@ -350,13 +397,22 @@ function dashboard(semester, scale) {
   </section>`;
 }
 
+function pageNotice() {
+  if (demoWorkspace) {
+    return `<div class="page-notice"><span class="notice-copy"><strong>Example workspace.</strong> Explore with sample grades.</span><button type="button" class="button button-secondary button-small" data-action="exit-demo">Back to my tracker</button></div>`;
+  }
+  if (unreadableCopy === null) return '';
+  return `<div class="page-notice notice-problem"><span class="notice-copy"><strong>Your saved semesters couldn’t be opened.</strong> They were set aside, not deleted. Download the copy to keep it safe.</span>
+    <span class="notice-actions"><button type="button" class="button button-secondary button-small" data-action="download-unreadable">Download copy</button><button type="button" class="button button-ghost button-small" data-action="delete-unreadable">Delete copy</button></span></div>`;
+}
+
 function render() {
   const { semesters, scale } = workspace();
   const semester = activeSemester();
   app.innerHTML = `<div class="app-shell">
     ${sidebar(semesters, semester, scale)}
     <main class="main"><div class="main-inner">
-      ${demoWorkspace ? `<div class="page-notice"><span class="notice-copy"><strong>Example workspace.</strong> Explore with sample grades.</span><button type="button" class="button button-secondary button-small" data-action="exit-demo">Back to my tracker</button></div>` : ''}
+      ${pageNotice()}
       ${semester ? dashboard(semester, scale) : `<section class="hero"><div><h1 id="semester-name" tabindex="-1">Your semesters</h1><p class="hero-description">Add a semester to start tracking your grades.</p></div><button type="button" class="button button-primary" data-action="new-semester">${icon('plus')} New semester</button></section>`}
     </div></main>
   </div>`;
@@ -367,6 +423,16 @@ function notify(message) {
   toast.textContent = message;
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 2600);
+}
+
+function downloadJson(text, name) {
+  const now = new Date();
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  link.download = `${name}-${date}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
 function findCourse(id) {
@@ -422,6 +488,23 @@ function scaleFields() {
   })}`;
 }
 
+function backupFields() {
+  return `<section class="backup" aria-labelledby="backup-heading">
+    <h3 id="backup-heading">Backup</h3>
+    <p class="field-help">Your grades are saved only in this browser. Download a backup to keep them safe or move them to another device.</p>
+    <div class="backup-actions">
+      <button type="button" class="button button-secondary" data-action="download-backup">Download backup</button>
+      <button type="button" class="button button-secondary" data-action="choose-backup">Restore backup</button>
+      <input type="file" class="backup-file" accept=".json,application/json" aria-label="Backup file" hidden>
+    </div>
+  </section>`;
+}
+
+function workspaceSize({ semesters }) {
+  const subjects = semesters.reduce((total, { courses }) => total + courses.length, 0);
+  return `<strong>${plural(semesters.length, 'semester')}</strong> (${plural(subjects, 'subject')})`;
+}
+
 function dialogContent(type, context) {
   const { semester, course, category, assessment } = context;
   switch (type) {
@@ -461,7 +544,14 @@ function dialogContent(type, context) {
       };
     }
     case 'settings':
-      return { title: 'GPA settings', body: scaleFields(), submit: 'Save settings' };
+      return { title: 'Settings', body: `${scaleFields()}${demoWorkspace ? '' : backupFields()}`, submit: 'Save settings' };
+    case 'restore-backup':
+      return {
+        title: 'Restore backup',
+        body: `<p class="modal-description">Replace ${workspaceSize(ownWorkspace)} in this browser with ${workspaceSize(context.backup)} from this backup? This cannot be undone.</p>`,
+        submit: 'Replace',
+        dangerous: true,
+      };
     case 'confirm':
       return {
         title: context.deleteLabel,
@@ -489,7 +579,7 @@ function openDialog(type, context, trigger) {
   </form>`;
 
   if (!editor.open) editor.showModal();
-  if (type === 'confirm') editor.querySelector('.modal-actions .button-secondary').focus();
+  if (content.dangerous) editor.querySelector('.modal-actions .button-secondary').focus();
   else editor.querySelector('input, select')?.focus();
 }
 
@@ -550,6 +640,12 @@ function handleAppClick(event) {
     case 'use-standard-parts':
       addStandardParts(card, course);
       return;
+    case 'download-unreadable':
+      downloadJson(unreadableCopy, 'gradebook-unreadable');
+      return;
+    case 'delete-unreadable':
+      openDialog('confirm', { item: { name: 'the copy that couldn’t be opened' }, description: '', deleteLabel: 'Delete copy', previous: { unreadable: true } }, trigger);
+      return;
     case 'delete-subject':
       openDialog('confirm', { item: course, description: '', deleteLabel: 'Delete subject', previous: { semester, course } }, trigger);
       return;
@@ -567,7 +663,11 @@ function confirmDelete() {
   openDialog('confirm', { item, description, deleteLabel: current.deleteLabel, previous: current, returnToEditor: true });
 }
 
-function removeItem({ semester, course, category, assessment }) {
+function removeItem({ semester, course, category, assessment, unreadable }) {
+  if (unreadable) {
+    deleteUnreadableCopy();
+    return;
+  }
   if (assessment) {
     category.assessments = category.assessments.filter(({ id }) => id !== assessment.id);
     return;
@@ -664,6 +764,10 @@ function handleDialogSubmit(event) {
       workspace().scale = values.get('scale');
       message = 'GPA scale updated';
       break;
+    case 'restore-backup':
+      ownWorkspace = dialogState.backup;
+      message = 'Backup restored';
+      break;
     case 'confirm':
       removeItem(previous);
       focusId = previous.category && previous.course ? `subject-${previous.course.id}` : 'semester-name';
@@ -679,10 +783,26 @@ function handleDialogSubmit(event) {
   notify(message);
 }
 
+async function readBackup(input) {
+  const [file] = input.files;
+  if (!file) return;
+  let backup;
+  try {
+    backup = parseWorkspace(await file.text());
+  } catch {
+    if (input.isConnected) formError('This file isn’t a Gradebook backup. Choose a .json file downloaded from Gradebook.');
+    input.value = '';
+    return;
+  }
+  if (input.isConnected) openDialog('restore-backup', { backup });
+}
+
 function handleDialogClick(event) {
   const action = event.target.closest('button[data-action]')?.dataset.action;
   if (action === 'close') editor.close();
   if (action === 'confirm-delete') confirmDelete();
+  if (action === 'download-backup') downloadJson(serializeBackup(ownWorkspace), 'gradebook');
+  if (action === 'choose-backup') editor.querySelector('.backup-file').click();
   if (action === 'cancel-delete') {
     const { previous } = dialogState;
     openDialog(previous.type, previous);
@@ -877,6 +997,7 @@ app.addEventListener('input', ({ target }) => {
 editor.addEventListener('click', handleDialogClick);
 editor.addEventListener('submit', handleDialogSubmit);
 editor.addEventListener('change', ({ target }) => {
+  if (target.matches('.backup-file')) readBackup(target);
   if (target.name === 'method') {
     const letterField = editor.querySelector('.letter-field');
     if (letterField) letterField.hidden = target.value !== 'letter';
@@ -888,6 +1009,10 @@ editor.addEventListener('close', () => {
   dialogState = null;
   if (returnFocus?.isConnected) returnFocus.focus();
   returnFocus = null;
+});
+
+addEventListener('storage', ({ key }) => {
+  if (key === STORAGE_KEY) syncFromStorage();
 });
 
 save();
