@@ -143,11 +143,17 @@ function actionButton(action, label, glyph, className = 'icon-button') {
   return `<button type="button" class="${className}" data-action="${action}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`;
 }
 
-function semesterLink(semester, activeId) {
+function semesterLink(semester, activeId, scale) {
   const active = semester.id === activeId;
   return `<button type="button" class="semester-link${active ? ' is-active' : ''}" data-action="select-semester" data-id="${escape(semester.id)}" ${active ? 'aria-current="true"' : ''}>
     <strong>${escape(semester.name)}</strong><small>${plural(semester.courses.length, 'subject')}</small>
+    <span class="semester-gpa">${semesterGpa(semester, scale)}</span>
   </button>`;
+}
+
+function semesterGpa(semester, scale) {
+  const { gpa } = getSemesterStats(semester, scale);
+  return gpa == null ? '' : `<span class="sr-only">GPA </span>${formatGpa(gpa)}`;
 }
 
 function sidebar(semesters, semester, scale) {
@@ -159,7 +165,7 @@ function sidebar(semesters, semester, scale) {
         <label for="semester-select" class="sr-only">Semester</label>
         <select class="semester-select" id="semester-select">${semesters.map(({ id, name }) => option(id, name, activeId)).join('')}</select>
       </div>` : ''}
-      <nav class="semester-nav" aria-label="Semesters">${semesters.map((semester) => semesterLink(semester, activeId)).join('')}</nav>
+      <nav class="semester-nav" aria-label="Semesters">${semesters.map((semester) => semesterLink(semester, activeId, scale)).join('')}</nav>
       <button type="button" class="new-semester" data-action="new-semester">${icon('plus')} New semester</button>
     </div>
     <div class="sidebar-footer${!storageAvailable && !demoWorkspace ? ' storage-unavailable' : ''}">
@@ -172,8 +178,38 @@ function sidebar(semesters, semester, scale) {
 function stat(label, value, unit, note) {
   return `<div class="stat">
     <h2 class="stat-label">${label}</h2>
-    <p class="stat-value">${value}${unit ? ` <span class="stat-unit">${unit}</span>` : ''}</p>
+    <p class="stat-value">${value === '—' ? '<span class="stat-empty">—</span>' : value}${unit ? `<span class="stat-unit"> ${unit}</span>` : ''}</p>
     <p class="stat-note">${note}</p>
+  </div>`;
+}
+
+function gradeState({ graded, complete, letter }) {
+  if (!graded) return 'pending';
+  if (['F', 'DN'].includes(letter)) return 'failing';
+  return complete ? 'final' : 'open';
+}
+
+function gradeColumn(course, scale) {
+  const grade = getCourseGrade(course, scale);
+  const credits = Number(course.credits);
+  const height = grade.graded ? 100 * (grade.points / GPA_SCALES[scale].max) : 0;
+  const summary = `${course.name}: ${grade.graded ? `${grade.letter}, ${gradeStatus(course, grade)}` : gradeStatus(course, grade)}, ${plural(credits, 'credit')}`;
+  return `<li class="grade-column" style="flex-grow:${credits}">
+    <button type="button" class="grade-column-button" data-action="jump-to-subject" data-id="${escape(course.id)}" aria-label="${escape(summary)}" title="${escape(summary)}">
+      <span class="grade-column-track"><span class="grade-column-fill" data-state="${gradeState(grade)}" style="height:${height}%">${grade.graded ? escape(grade.letter) : '—'}</span></span>
+      <span class="grade-column-name" dir="auto">${escape(course.name)}</span>
+    </button>
+  </li>`;
+}
+
+/** Each column's area is credits × grade points, so the chart shows what the GPA averages. */
+function gradeChart(courses, scale) {
+  const counted = courses.filter(({ credits }) => Number(credits) > 0);
+  if (!counted.length) return '';
+  return `<div class="grade-chart">
+    <h2 class="stat-label">How your GPA adds up</h2>
+    <ul class="grade-columns">${counted.map((course) => gradeColumn(course, scale)).join('')}</ul>
+    <p class="stat-note">Wider means more credits. Taller means more GPA points.</p>
   </div>`;
 }
 
@@ -181,11 +217,12 @@ function statsMarkup(semester, scale) {
   const term = getSemesterStats(semester, scale);
   const cumulative = getCumulativeStats(workspace().semesters, scale);
   const unit = `/ ${GPA_SCALES[scale].max.toFixed(1)}`;
-  return [
-    stat('Semester GPA', formatGpa(term.gpa), unit, progressLabel(term)),
-    stat('Cumulative GPA', formatGpa(cumulative.gpa), unit, progressLabel(cumulative)),
-    stat('Semester credits', formatNumber(term.totalCredits), '', `${plural(term.gradedCredits, 'credit')} counted in GPA`),
-  ].join('');
+  return `<div class="figures">
+    ${stat('Semester GPA', formatGpa(term.gpa), unit, progressLabel(term))}
+    ${stat('Cumulative GPA', formatGpa(cumulative.gpa), unit, progressLabel(cumulative))}
+    ${stat('Semester credits', formatNumber(term.totalCredits), '', `${formatNumber(term.gradedCredits)} counted in GPA`)}
+  </div>
+  ${gradeChart(semester.courses, scale)}`;
 }
 
 function marksBreakdown({ earnedMarks, lostMarks, remainingMarks }) {
@@ -197,14 +234,13 @@ function marksBreakdown({ earnedMarks, lostMarks, remainingMarks }) {
 
 function gradeStatus(course, grade) {
   if (!grade.graded) return 'Awaiting grades';
-  if (course.method !== 'marks') return grade.complete ? 'Final' : 'In progress';
-  return grade.complete ? `Final · ${grade.points.toFixed(2)} GPA points` : 'Best possible grade';
+  if (course.method === 'marks' && !grade.complete) return 'Best possible grade';
+  return `${grade.complete ? 'Final' : 'In progress'} · ${grade.points.toFixed(2)} GPA points`;
 }
 
 function subjectGrade(course, grade) {
-  const state = !grade.graded ? 'pending' : ['F', 'DN'].includes(grade.letter) ? 'failing' : grade.complete ? 'final' : 'open';
-  const score = course.method === 'marks' ? `${formatNumber(grade.percent, 2)} / 100` : formatPercent(grade.percent);
-  return `<span class="grade-letter" data-state="${state}">${grade.graded ? escape(grade.letter) : '<span aria-hidden="true">—</span>'}</span>
+  const score = course.method === 'marks' ? `${formatNumber(grade.percent, 2)} <span class="grade-total">/ 100</span>` : formatPercent(grade.percent);
+  return `<span class="grade-letter" data-state="${gradeState(grade)}">${grade.graded ? escape(grade.letter) : '<span aria-hidden="true">—</span>'}</span>
     ${course.method === 'letter' ? '' : `<div class="grade-detail">
       <p class="grade-line">${grade.graded ? `<strong class="grade-percent">${score}</strong> ` : ''}<span class="grade-status">${gradeStatus(course, grade)}</span></p>
       ${course.method === 'marks' && grade.graded ? marksBreakdown(grade) : ''}
@@ -216,20 +252,20 @@ function categoryStatus(category, grade, weighted) {
   return [weight, grade?.percent == null ? 'Awaiting scores' : formatPercent(grade.percent)].join(' · ');
 }
 
-function assessmentRow(course, category, assessment) {
+function scoreTile(course, category, assessment) {
   const id = escape(assessment.id);
   const name = escape(assessment.name);
   const unit = course.method === 'marks' ? 'marks' : 'points';
-  return `<div class="assessment-row">
-    <span class="assessment-name">${name}</span>
+  const possible = formatNumber(assessment.possible, 2);
+  return `<div class="score-tile" data-category="${escape(category.id)}">
+    <label class="score-name" for="score-${id}"><bdi>${name}</bdi><span class="sr-only">, ${unit} earned</span></label>
     <div class="score-fields">
-      <label class="sr-only" for="score-${id}">${unit === 'marks' ? 'Marks' : 'Points'} earned for ${name}</label>
       <input id="score-${id}" class="score-input" type="number" enterkeyhint="next" min="0" max="${escape(assessment.possible)}" step="any" inputmode="decimal" placeholder="—" value="${escape(assessment.earned)}" data-course-id="${escape(course.id)}" data-category-id="${escape(category.id)}" data-assessment-id="${id}" aria-describedby="possible-${id}" aria-errormessage="error-${id}">
-      <span class="score-divider" aria-hidden="true">/</span>
-      <span class="score-possible" id="possible-${id}">${formatNumber(assessment.possible, 2)} <span class="sr-only">${unit} possible</span></span>
+      <span class="score-possible" id="possible-${id}"><span aria-hidden="true">/</span> ${possible} <span class="sr-only">${unit} possible</span></span>
     </div>
-    <span class="assessment-menu">${actionButton('edit-assessment', `Edit ${name}`, 'edit', 'icon-button small-icon')}</span>
-    <span id="error-${id}" class="score-error" hidden>Use 0–${formatNumber(assessment.possible, 2)} ${unit}. Your previous score is kept.</span>
+    <progress class="score-progress" max="${escape(assessment.possible)}" value="${escape(assessment.earned || 0)}" aria-hidden="true"></progress>
+    ${actionButton('edit-assessment', `Edit ${name}`, 'edit', 'icon-button score-edit')}
+    <span id="error-${id}" class="score-error" hidden>Use 0–${possible}. Last score kept.</span>
   </div>`;
 }
 
@@ -263,25 +299,19 @@ function categoryCard(course, category, grade, open = !category.assessments.leng
   const weighted = course.method === 'weighted';
   return `<div class="category-card" data-category="${escape(category.id)}" id="category-${escape(course.id)}-${escape(category.id)}">
     <div class="category-header">
-      <div class="category-heading"><h4>${escape(category.name)}</h4><p class="category-total">${categoryStatus(category, grade, weighted)}</p></div>
+      <h4>${escape(category.name)}</h4><p class="category-total">${categoryStatus(category, grade, weighted)}</p>
       ${weighted ? actionButton('edit-category', `Edit ${escape(category.name)}`, 'edit', 'icon-button small-icon') : ''}
     </div>
-    <div class="assessment-list">${category.assessments.map((item) => assessmentRow(course, category, item)).join('')}</div>
-    ${assessmentForm(open)}
+    <div class="score-grid">
+      <div class="assessment-list">${category.assessments.map((item) => scoreTile(course, category, item)).join('')}</div>
+      ${assessmentForm(open)}
+    </div>
   </div>`;
 }
 
-function subjectStatus(grade) {
-  if (grade.complete) return 'Final';
-  return grade.graded ? 'In progress' : 'Pending';
-}
-
-function scoreSummary(course, grade) {
-  const ready = grade.graded ? `${Number(grade.points).toFixed(2)} GPA points · ${subjectStatus(grade)}` : 'GPA points appear after the first score';
-  if (course.method !== 'weighted' || !course.categories.length) return ready;
-  const difference = 100 - grade.weightTotal;
-  if (Math.abs(difference) < 0.000001) return ready;
-  return `${ready} · Category weights total ${formatPercent(grade.weightTotal)}. Set them to 100% to finalize the grade.`;
+function weightNote(course, grade) {
+  if (course.method !== 'weighted' || !course.categories.length || Math.abs(100 - grade.weightTotal) < 0.000001) return '';
+  return `Category weights total ${formatPercent(grade.weightTotal)}. Set them to 100% to finalize the grade.`;
 }
 
 function letterStatus(course, grade) {
@@ -309,32 +339,23 @@ function allocationStatus(allocated) {
   return Math.abs(allocated - MARKS_TOTAL) <= PERCENT_TOLERANCE ? 'complete' : 'pending';
 }
 
-function allocationLabel(allocated) {
-  return `${formatNumber(allocated, 2)} / 100 allocated`;
-}
-
 function allocationNote(allocated) {
   const status = allocationStatus(allocated);
   if (status === 'over') return `Reduce the part maximums by ${plural(allocated - MARKS_TOTAL, 'mark')} to fit 100.`;
-  if (status === 'pending' && allocated > 0) return `${plural(MARKS_TOTAL - allocated, 'mark')} left to allocate.`;
-  return '';
-}
-
-function partRow(course, category, part) {
-  return `<div class="marks-row" data-category="${escape(category.id)}">
-    ${assessmentRow(course, category, part)}
-    <progress class="marks-progress" max="${escape(part.possible)}" value="${escape(part.earned || 0)}" aria-hidden="true"></progress>
-  </div>`;
+  if (status === 'complete') return '';
+  return allocated > 0 ? `${plural(MARKS_TOTAL - allocated, 'mark')} left to allocate.` : 'Add the parts that make up your 100 marks.';
 }
 
 function marksPanel(course, grade) {
-  const rows = course.categories.flatMap((category) => category.assessments.map((part) => partRow(course, category, part)));
+  const tiles = course.categories.flatMap((category) => category.assessments.map((part) => scoreTile(course, category, part)));
   return `<div class="marks-panel">
-    <div class="marks-header"><h4>Parts and marks</h4><span class="marks-total" data-status="${allocationStatus(grade.allocatedMarks)}">${allocationLabel(grade.allocatedMarks)}</span></div>
-    <p class="marks-note">${allocationNote(grade.allocatedMarks)}</p>
-    <div class="marks-list">${rows.join('')}</div>
-    ${assessmentForm(!rows.length, true)}
-    <button type="button" class="button button-secondary button-small use-standard-parts" data-action="use-standard-parts" ${rows.length ? 'hidden' : ''}>Use standard parts</button>
+    <h4 class="sr-only">Parts and marks</h4>
+    <p class="marks-note" data-status="${allocationStatus(grade.allocatedMarks)}">${allocationNote(grade.allocatedMarks)}</p>
+    <div class="score-grid">
+      <div class="marks-list">${tiles.join('')}</div>
+      ${assessmentForm(!tiles.length, true)}
+    </div>
+    <button type="button" class="button button-secondary button-small use-standard-parts" data-action="use-standard-parts" ${tiles.length ? 'hidden' : ''}>Use standard parts</button>
   </div>`;
 }
 
@@ -348,16 +369,16 @@ function subjectDetails(course, grade, scale) {
   return `<div class="subject-detail">
     <div class="category-list">${groups.map((category) => categoryCard(course, category, grade.categories.find(({ id }) => id === category.id))).join('')}</div>
     ${course.method === 'weighted' ? categoryForm(!course.categories.length) : ''}
-    <p class="grade-summary">${scoreSummary(course, grade)}</p>
+    <p class="weight-note">${weightNote(course, grade)}</p>
   </div>`;
 }
 
 function subjectCard(course, scale) {
   const grade = getCourseGrade(course, scale);
   const id = escape(course.id);
-  return `<article class="subject-card" data-course="${id}">
+  return `<article class="subject-card" data-course="${id}" data-method="${escape(course.method)}">
     <header class="subject-row">
-      <div class="subject-main"><h3 class="subject-name" id="subject-${id}" tabindex="-1">${escape(course.name)}</h3><p class="subject-meta">${course.code ? `<bdi>${escape(course.code)}</bdi> · ` : ''}${plural(Number(course.credits), 'credit')}</p></div>
+      <div class="subject-main"><h3 class="subject-name" id="subject-${id}" tabindex="-1" dir="auto">${escape(course.name)}</h3><p class="subject-meta">${course.code ? `<bdi>${escape(course.code)}</bdi> · ` : ''}${plural(Number(course.credits), 'credit')}</p></div>
       <div class="subject-grade">${subjectGrade(course, grade)}</div>
       <details class="subject-menu">
         <summary class="icon-button" aria-label="Options for ${escape(course.name)}" title="Subject options">${icon('more')}</summary>
@@ -373,6 +394,7 @@ function subjectCard(course, scale) {
 
 function emptySubjects() {
   return `<div class="empty-state">
+    <div class="empty-chart" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
     <h3>No subjects yet</h3>
     <p>Add your first subject, set its grading breakdown, and enter scores as you receive them.</p>
     <div class="empty-actions">
@@ -387,12 +409,9 @@ function dashboard(semester, scale) {
     <div class="hero-title"><h1 id="semester-name" tabindex="-1">${escape(semester.name)}</h1>${actionButton('edit-semester', 'Edit semester', 'edit')}</div>
     ${semester.courses.length ? `<button type="button" class="button button-primary" data-action="new-subject">${icon('plus')} Add subject</button>` : ''}
   </section>
-  <section class="stats" id="stats" aria-label="GPA and credits">${statsMarkup(semester, scale)}</section>
+  <section class="overview" id="stats" aria-label="GPA and credits">${statsMarkup(semester, scale)}</section>
   <section class="subjects-section" aria-labelledby="subjects-heading">
-    <div class="section-header">
-      <h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2>
-      ${semester.courses.length > 1 ? `<div class="subject-jump"><label for="subject-jump" class="sr-only">Jump to subject</label><select class="subject-jump-select" id="subject-jump"><option value="">Jump to subject</option>${semester.courses.map(({ id, name }) => option(id, name)).join('')}</select></div>` : ''}
-    </div>
+    <h2 id="subjects-heading">Subjects <span class="section-count">${semester.courses.length}</span></h2>
     <div class="subject-list">${semester.courses.length ? semester.courses.map((course) => subjectCard(course, scale)).join('') : emptySubjects()}</div>
   </section>`;
 }
@@ -610,7 +629,7 @@ function handleAppClick(event) {
   const card = button.closest('.subject-card');
   const course = findCourse(card?.dataset.course);
   const category = course?.categories.find((item) => item.id === button.closest('[data-category]')?.dataset.category);
-  const assessmentId = button.closest('.assessment-row')?.querySelector('.score-input')?.dataset.assessmentId;
+  const assessmentId = button.closest('.score-tile')?.querySelector('.score-input')?.dataset.assessmentId;
   const assessment = category?.assessments.find((item) => item.id === assessmentId);
   const menu = button.closest('.subject-menu');
   const trigger = menu?.querySelector('summary') ?? button;
@@ -636,6 +655,9 @@ function handleAppClick(event) {
     case 'new-subject':
     case 'settings':
       openDialog(action, {}, trigger);
+      return;
+    case 'jump-to-subject':
+      focusSubject(id);
       return;
     case 'use-standard-parts':
       addStandardParts(card, course);
@@ -816,12 +838,11 @@ function refreshGrade(card, course, categoryElement) {
   if (course.method === 'letter') {
     card.querySelector('.manual-grade-status').textContent = letterStatus(course, grade);
   } else if (course.method === 'marks') {
-    const total = card.querySelector('.marks-total');
-    total.textContent = allocationLabel(grade.allocatedMarks);
-    total.dataset.status = allocationStatus(grade.allocatedMarks);
-    card.querySelector('.marks-note').textContent = allocationNote(grade.allocatedMarks);
+    const note = card.querySelector('.marks-note');
+    note.textContent = allocationNote(grade.allocatedMarks);
+    note.dataset.status = allocationStatus(grade.allocatedMarks);
   } else {
-    card.querySelector('.grade-summary').textContent = scoreSummary(course, grade);
+    card.querySelector('.weight-note').textContent = weightNote(course, grade);
   }
   if (categoryElement) {
     const id = categoryElement.dataset.category;
@@ -829,7 +850,9 @@ function refreshGrade(card, course, categoryElement) {
     const categoryGrade = grade.categories.find((item) => item.id === id);
     categoryElement.querySelector('.category-total').textContent = categoryStatus(category, categoryGrade, course.method === 'weighted');
   }
-  document.querySelector('#stats').innerHTML = statsMarkup(activeSemester(), scale);
+  const semester = activeSemester();
+  document.querySelector('#stats').innerHTML = statsMarkup(semester, scale);
+  document.querySelector('.semester-link.is-active .semester-gpa').innerHTML = semesterGpa(semester, scale);
 }
 
 function quickFormError(form, message, fieldName) {
@@ -843,7 +866,7 @@ function appendMarksParts(card, course, parts) {
   if (!course.categories.length) course.categories.push(createCategory('Parts', MARKS_TOTAL));
   const [group] = course.categories;
   group.assessments.push(...parts);
-  card.querySelector('.marks-list').insertAdjacentHTML('beforeend', parts.map((part) => partRow(course, group, part)).join(''));
+  card.querySelector('.marks-list').insertAdjacentHTML('beforeend', parts.map((part) => scoreTile(course, group, part)).join(''));
   card.querySelector('.use-standard-parts').hidden = true;
 }
 
@@ -915,7 +938,7 @@ function handleQuickSubmit(event) {
     category.assessments.push(assessment);
 
     if (existing) {
-      categoryElement.querySelector('.assessment-list').insertAdjacentHTML('beforeend', assessmentRow(course, category, assessment));
+      categoryElement.querySelector('.assessment-list').insertAdjacentHTML('beforeend', scoreTile(course, category, assessment));
     } else {
       course.categories.push(category);
       categoryElement.outerHTML = categoryCard(course, category, null, true);
@@ -946,8 +969,7 @@ function updateScore(input) {
   if (earned === assessment.earned) return;
 
   assessment.earned = earned;
-  const progress = input.closest('.marks-row')?.querySelector('progress');
-  if (progress) progress.value = Number(earned);
+  input.closest('.score-tile').querySelector('progress').value = Number(earned);
   save();
   refreshGrade(input.closest('.subject-card'), course, input.closest('.category-card'));
 }
@@ -955,10 +977,6 @@ function updateScore(input) {
 function handleAppChange({ target }) {
   if (target.matches('.semester-select')) {
     selectSemester(target.value, '#semester-select');
-  } else if (target.matches('.subject-jump-select') && target.value) {
-    const id = target.value;
-    target.selectedIndex = 0;
-    focusSubject(id);
   } else if (target.matches('.direct-letter-select')) {
     const card = target.closest('.subject-card');
     const course = findCourse(card.dataset.course);

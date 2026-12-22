@@ -16,7 +16,7 @@ test('the standalone build includes every module and is valid JavaScript', (t) =
   execFileSync(process.execPath, [join(root, 'scripts/build.mjs'), output]);
 
   const html = readFileSync(output, 'utf8');
-  assert.doesNotMatch(html, /\.\/styles\.css|\.\/src\//);
+  assert.doesNotMatch(html, /\.\/(styles\.css|src\/|fonts\/)/);
   const script = html.match(/<script type="module">\n([\s\S]*?)\n<\/script>/)[1];
   assert.doesNotMatch(script, /^(import|export) /m);
 
